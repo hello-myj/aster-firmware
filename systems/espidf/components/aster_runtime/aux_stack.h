@@ -3,12 +3,10 @@
 #define ASTER_IDF_AUX_STACK_H
 #include "wasm_export.h"
 
-/* WAMR internal helpers in the bundled version. Thread management is enabled
- * for asynchronous termination, but Aster exposes neither guest thread APIs
- * nor additional execution contexts. Its default cluster partitions the C
- * auxiliary stack into five pieces anyway. Restore the declared full region
- * for our sole context; keep AOT's upper/lower bound checks enabled.
- * Revisit this policy before introducing guest threads or spawned exec_envs. */
+/* Restore the full compiler stack for apps with a single execution context.
+ * WAMR partitions the region even when thread management is used solely for
+ * asynchronous termination. A multi-context runner must keep its disjoint
+ * stack partitions instead of calling this helper. */
 #if WASM_ENABLE_THREAD_MGR != 0
 extern bool wasm_exec_env_get_aux_stack(wasm_exec_env_t env,
                                       uint64_t *start, uint32_t *size);

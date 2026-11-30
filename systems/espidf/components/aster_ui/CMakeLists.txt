@@ -10,6 +10,12 @@ idf_component_register(SRCS ${ASTER_COMMON_POWER_UI} "ui.c" "platform.c" "wifi.c
     "../../../../platform/esp32s3/touch_ui.c" "${UI}/gesture.c" "${UI}/qpanel.c" "${UI}/wifi_settings.c" "${UI}/ui_splash.c"
     INCLUDE_DIRS "." "${UI}/launcher" "../../../../platform/esp32s3"
     REQUIRES aster_runtime aster_render aster_audio aster_connectivity esp_driver_ledc)
+include(${CMAKE_CURRENT_LIST_DIR}/../../board.cmake)
+if(ASTER_BOARD_RASTER_ADAPTER)
+    include("${ASTER_BOARD_RASTER_ADAPTER}")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ASTER_BOARD_RASTER_ADAPTER=1)
+endif()
+
 target_sources(${COMPONENT_LIB} PRIVATE "${UI}/../../shared/setup/setup_ui.c" "${SETUP}/qrcodegen.c")
 target_include_directories(${COMPONENT_LIB} PRIVATE "${SETUP}")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_ASTER_FIRST_BOOT=1 CONFIG_ASTER_LAUNCHER_FLUX=1 CONFIG_ASTER_WIFI=1

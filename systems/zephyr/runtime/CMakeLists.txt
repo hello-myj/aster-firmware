@@ -57,3 +57,5 @@ target_include_directories(app PRIVATE
 get_directory_property(WAMR_COMPILE_DEFS DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} COMPILE_DEFINITIONS)
 target_compile_definitions(app PRIVATE ${WAMR_COMPILE_DEFS} BH_VPRINTF=vprintf)
 target_compile_options(app PRIVATE -Wno-type-limits)
+
+target_sources(app PRIVATE "${ASTER_ROOT}/common/port/aster_cli.c")

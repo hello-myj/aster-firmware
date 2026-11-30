@@ -38,5 +38,7 @@
 #include "audio_stream.h"
 #include "img.h"
 #include "gfx.h"
+#include "gfx_accel.h"
+#include "cli.h"
 
 #endif /* ASTER_ASTER_H */

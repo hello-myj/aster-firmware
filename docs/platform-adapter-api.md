@@ -1,4 +1,4 @@
-# 平台适配接口 v1
+# 平台适配接口
 
 此接口属于固件内部，版本独立于公开 APP ABI。鱼鹰光电 P4C5 和 FAKE POD NANO PRO（ESP-IDF）、立创实战派（Zephyr） 和桌面后端使用同一组 C 契约；外设引脚、厂商驱动和操作系统对象由适配器持有。
 
@@ -80,3 +80,12 @@ set(ASTER_BOARD_AUDIO_SOURCES "${CMAKE_CURRENT_LIST_DIR}/port/audio_wiring.c")
 主机测试 `test_device_port.py`、`test_port_modules.py` 在无 Zephyr/IDF 头文件的环境中编译真实接口层，验证参数传递、继承覆盖、无效版本、缺失能力、冻结绑定和公共 UI 的依赖边界。原有协议、安装故障矩阵、字体和 UI 测试继续运行。
 
 2026-11-14 验证记录：P4/IDF、lckfb/Zephyr 均已构建并烧录；`aster port selftest` 均通过 0xff，OBS 商城分别成功加载 7/5 个应用目录。用户确认返回桌面、上下滑动、下拉设置、打开商城的画面、文字与触摸正常。主机回归 153 项通过，3 项按环境跳过。桌面模拟器的适配实现保存在独立的 aster-sim 仓库，不加入实机固件构建。
+
+
+## 可选 RGB565 光栅加速
+
+设备操作表提供 `raster_info`、`raster_render`、`raster_release` 和可选的 `raster_render_batch`。前两项同时存在时报告 `ASTER_FEATURE_GRAPHICS_ACCEL`。后端接收经运行时解析的内存视图和固定宽度 tile 描述。需校验所有间接访问、尺寸、数组数量和输出范围，调用完成前发布结果，APP 退出时释放临时资源。公共算法位于 `common/graphics`。新板可复用现有算法实现，或按同一 profile 实现自己的后端和上限。
+
+鱼鹰光电 P4C5 由 `aster_board.cmake` 选择 `raster565_sram` 适配器。Kconfig 开关 `ASTER_BOARD_RASTER_ACCEL` 控制是否编入后端。单个条带最大 10240 像素。启用 `ASTER_BOARD_RASTER_PARALLEL` 时增加双条带能力，首次提交才创建原生任务并分配第二套 SRAM 缓冲。两个条带都完成且输出范围不重叠才发布。退出 APP 时先回收任务，再释放 SRAM。其他板可以只提供单块后端。支持索引扫描线段的后端另报告 INDEXED_RUNS profile，让 APP 可提交边界增量，并在固件内展开逐行指令。显示仍走原有 RGB565 输出接口。书房 AOT 双核行任务属于独立实验开关。
+
+APP CLI 由 `common/port/aster_cli.c` 按命令清单分发到已有设备和系统服务。ESP-IDF 和 Zephyr 共用命令解析、返回码与权限规则。

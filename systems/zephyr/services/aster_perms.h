@@ -19,6 +19,7 @@
 #define ASTER_PERM_SD      (1u << 3) /* /sd → /SD: (no ABI bump) */
 #define ASTER_PERM_WIFI    (1u << 4)
 #define ASTER_PERM_NET     (1u << 5)
+#define ASTER_PERM_CLI     (1u << 6)
 
 /* Map a permission token to its bit (0 if unknown). */
 static inline uint32_t aster_perm_bit(const char *name)
@@ -39,6 +40,7 @@ static inline uint32_t aster_perm_bit(const char *name)
 		return ASTER_PERM_WIFI;
 	}
 	if (!strcmp(name, "net")) return ASTER_PERM_NET;
+	if (!strcmp(name, "cli")) return ASTER_PERM_CLI;
 	return 0;
 }
 

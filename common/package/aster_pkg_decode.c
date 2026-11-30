@@ -483,6 +483,8 @@ bool aster_pkg_board_allowed(char boards[][40], int count, const char *board_id)
 
 static const char *const feature_names[] = {
 	[ASTER_FEATURE_MEDIA_PLAYER] = "media-player",
+	[ASTER_FEATURE_GRAPHICS_ACCEL] = "graphics-accel",
+	[ASTER_FEATURE_CLI] = "cli",
 	[ASTER_FEATURE_DISPLAY] = "display",
 	[ASTER_FEATURE_TOUCH] = "touch",
 	[ASTER_FEATURE_MOUSE] = "mouse",

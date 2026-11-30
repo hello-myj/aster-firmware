@@ -9,7 +9,26 @@ static bool touch_available(void)
     return aster_idf_feature(ASTER_FEATURE_TOUCH) != 0;
 }
 
+#if ASTER_BOARD_RASTER_ADAPTER
+int aster_board_raster_info(aster_gfx_accel_info_t *info);
+int aster_board_raster_render(const aster_raster_memory_t *memory,
+                              const aster_gfx_accel_tile_t *tile);
+void aster_board_raster_release(void);
+#if ASTER_BOARD_RASTER_PAIRS
+int aster_board_raster_render_batch(const aster_raster_memory_t *memory,
+                                   const aster_gfx_accel_tile_t *tiles);
+#endif
+#endif
+
 const aster_device_ops_t aster_device_backend = {
+#if ASTER_BOARD_RASTER_ADAPTER
+    .raster_info = aster_board_raster_info,
+    .raster_render = aster_board_raster_render,
+    .raster_release = aster_board_raster_release,
+#if ASTER_BOARD_RASTER_PAIRS
+    .raster_render_batch = aster_board_raster_render_batch,
+#endif
+#endif
     .size = sizeof(aster_device_ops_t),
     .version = ASTER_DEVICE_API_VERSION,
     .name = "espidf",

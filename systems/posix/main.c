@@ -65,7 +65,14 @@ static void app_log(wasm_exec_env_t env, uint32_t level, uint32_t offset, uint32
     fflush(stdout);
 }
 
+#define ASTER_APP_EXTENSION_PORT 0
+#include "../shared/port/app_extensions.inc"
+
 static NativeSymbol symbols[] = {
+    {"aster_gfx_accel_get_info", (void *)n_gfx_accel_info, "(ii)i", NULL},
+    {"aster_gfx_accel_render", (void *)n_gfx_accel_render, "(ii)i", NULL},
+    {"aster_gfx_accel_render_batch", (void *)n_gfx_accel_render_batch, "(ii)i", NULL},
+    {"aster_cli_exec", (void *)n_cli_exec, "(iiii)i", NULL},
     {"aster_system_get_abi_version", (void *)abi_version, "()i", NULL},
     {"aster_system_has_feature", (void *)has_feature, "(i)i", NULL},
     {"aster_log", (void *)app_log, "(iii)", NULL},

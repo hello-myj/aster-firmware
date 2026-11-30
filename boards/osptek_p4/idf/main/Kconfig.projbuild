@@ -80,6 +80,24 @@ config ASTER_P4_DUAL_CORE_RENDER
     help
         CPU1 owns LVGL and VM. CPU0 processes disjoint, cache-aligned rows
         of each ribbon. All jobs join before the next draw or cache release.
+config ASTER_BOARD_RASTER_ACCEL
+    bool "Native RGB565 raster acceleration for apps"
+    default y
+    help
+        Enables optional projected polygon and indexed texture raster tiles.
+        The app retains a software renderer for unsupported or low-memory devices.
+
+config ASTER_BOARD_RASTER_PARALLEL
+    bool "Parallel RGB565 raster tile pairs"
+    depends on ASTER_BOARD_RASTER_ACCEL && !FREERTOS_UNICORE
+    default y
+    help
+        Uses an on-demand helper task and a second SRAM tile for paired submissions.
+
+config ASTER_P4_BENCHMARK_ROWS
+    bool "Enable the private AOT scanline benchmark worker"
+    depends on ASTER_P4_DUAL_CORE_RENDER
+    default n
 config ASTER_P4_TOUCH_I2C_HZ
     int "ST7123 I2C clock (Hz)"
     range 100000 400000

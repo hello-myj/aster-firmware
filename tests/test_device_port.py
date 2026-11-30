@@ -14,7 +14,7 @@ class DevicePortTest(unittest.TestCase):
         expected = set(re.findall(r'\baster_plat_(\w+)\s*\([^;{}]*\)\s*;', source))
         inventory = (ROOT/'common/port/aster_device_ops.def').read_text()
         actual = set(re.findall(r'^ASTER_DEVICE_OP\([^,]+, (\w+),', inventory, re.M))
-        self.assertEqual(expected, actual)
+        self.assertEqual(expected | {"raster_info", "raster_render", "raster_render_batch", "raster_release"}, actual)
 
     def test_dispatch_inheritance_and_sealing(self):
         cc = shutil.which('cc') or shutil.which('gcc')

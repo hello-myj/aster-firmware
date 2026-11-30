@@ -2,10 +2,11 @@
 #ifndef ASTER_DEVICE_H
 #define ASTER_DEVICE_H
 #include "aster_platform.h"
+#include "aster_raster_port.h"
 
 /* Firmware-internal interface, independent of the guest APP ABI. Append new
  * operations and bump this version when their layout or semantics change. */
-#define ASTER_DEVICE_API_VERSION 2u
+#define ASTER_DEVICE_API_VERSION 4u
 typedef struct {
     uint32_t size,version;
     const char *name;

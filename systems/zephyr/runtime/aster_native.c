@@ -3014,7 +3014,15 @@ static uint32_t n_memcpy(wasm_exec_env_t env, uint32_t dest, uint32_t src, uint3
 
 /* symbol table (sorted by name: WAMR uses it as-is with linear search) */
 #include "aster_player_native.inc"
+#define ASTER_APP_EXTENSION_PORT 1
+#define APP_PERMITTED(env, bit) aster_ctx_perm(ctx_of(env), bit)
+#include "../../shared/port/app_extensions.inc"
+
 static NativeSymbol syms[] = {
+    {"aster_gfx_accel_get_info", (void *)n_gfx_accel_info, "(ii)i", NULL},
+    {"aster_gfx_accel_render", (void *)n_gfx_accel_render, "(ii)i", NULL},
+    {"aster_gfx_accel_render_batch", (void *)n_gfx_accel_render_batch, "(ii)i", NULL},
+    {"aster_cli_exec", (void *)n_cli_exec, "(iiii)i", NULL},
         {"aster_player_bt_list", (void *)n_player_bt_list, "(ii)i", NULL},
         {"aster_player_get_info", (void *)n_player_get_info, "(ii)i", NULL},
         {"aster_player_control", (void *)n_player_control, "(ii)i", NULL},

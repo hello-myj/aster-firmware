@@ -162,3 +162,11 @@ ASTER_DEVICE_OP(int, audio_capture_open, (aster_audio_info_t *info), (info), int
 ASTER_DEVICE_OP(int, audio_capture_read, (uint32_t handle, uint8_t *pcm, size_t size), (handle, pcm, size), int)
 ASTER_DEVICE_OP(int, audio_capture_finish, (uint32_t handle), (handle), int)
 ASTER_DEVICE_OP(int, audio_capture_close, (uint32_t handle), (handle), int)
+ASTER_DEVICE_OP(int, raster_info, (aster_gfx_accel_info_t *info), (info), int)
+ASTER_DEVICE_OP(int, raster_render,
+                (const aster_raster_memory_t *memory, const aster_gfx_accel_tile_t *tile),
+                (memory, tile), int)
+ASTER_DEVICE_OP(int, raster_render_batch,
+                (const aster_raster_memory_t *memory, const aster_gfx_accel_tile_t *tiles),
+                (memory, tiles), int)
+ASTER_DEVICE_OP(void, raster_release, (void), (), void)

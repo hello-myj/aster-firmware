@@ -5,6 +5,7 @@
  * ASTER runtime core: WAMR integration + app event loop thread.
  */
 #include "aster_runtime.h"
+#include "aster_device.h"
 #include "aster_power.h"
 #include "aster_watchdog.h"
 #include "aster_native.h"
@@ -1062,6 +1063,9 @@ static void ctx_cleanup(aster_app_ctx_t *ctx)
 #if IS_ENABLED(CONFIG_ASTER_LVGL)
 	aster_gfx_drop_all(); /* free sprite-cache slots held by this app */
 #endif
+	if (ctx->module_inst) {
+		aster_device_raster_release();
+	}
 	aster_native_frame_release(ctx);
 	aster_native_release_network(ctx);
 	aster_native_release_audio_stream(ctx);

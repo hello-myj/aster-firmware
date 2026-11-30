@@ -4,6 +4,7 @@ idf_component_register(
     SRCS
     ${ASTER_COMMON_PACKAGE_SOURCES}
     "runtime.c"
+    "${ASTER_COMMON_ROOT}/port/aster_cli.c"
     "aot_profile.c"
     "graphics.c"
     "files.c"
@@ -36,6 +37,11 @@ idf_component_register(
     freertos)
 
 target_sources(${COMPONENT_LIB} PRIVATE ${ASTER_SETUP_SERVICE_SOURCES})
+if(CONFIG_ASTER_P4_BENCHMARK_ROWS)
+    target_sources(${COMPONENT_LIB} PRIVATE "bench_rows.c" "bench_bsp.c" "bench_bsp_geom.cpp")
+    set_source_files_properties("bench_bsp.c" "bench_bsp_geom.cpp" PROPERTIES COMPILE_OPTIONS "-O3")
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::pthread)
+endif()
 add_dependencies(${COMPONENT_LIB} aster_setup_page)
 target_compile_definitions(
     ${COMPONENT_LIB} PRIVATE WASM_ENABLE_THREAD_MGR=1 ASTER_SYSTEM_ESP_IDF=1

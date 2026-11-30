@@ -5,7 +5,8 @@
 #include "types.h"
 
 #define ASTER_ABI_MAJOR 4
-#define ASTER_ABI_MINOR 6 /* 4.6: optional continuous microphone capture.
+#define ASTER_ABI_MINOR 7 /* 4.7: optional RGB565 raster acceleration and APP CLI.
+                          * 4.6: optional continuous microphone capture.
                           * 4.5: optional Bluetooth audio-output discovery.
                           * 4.4: optional background player control and metadata.
                           * 4.3 (additive): device identity and deferred bundle installation.
@@ -84,6 +85,8 @@
 #define ASTER_FEATURE_AUDIO_EFFECTS 21u
 #define ASTER_FEATURE_AUDIO_EFFECTS_MEMORY 22u
 #define ASTER_FEATURE_MEDIA_PLAYER 23u
+#define ASTER_FEATURE_GRAPHICS_ACCEL 24u
+#define ASTER_FEATURE_CLI          25u
 
 /* CPU arch ids */
 #define ASTER_ARCH_XTENSA 1u

@@ -21,6 +21,7 @@
 #include "files.h"
 #include "aster_storage.h"
 #include "aster_player_service.h"
+#include "aster_device.h"
 #ifndef ASTER_IDF_HOST_TEST
 #include "wifi_service.h"
 #include "aster_idf_audio.h"
@@ -30,6 +31,9 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+#include "bench_rows.h"
+#endif
 
 static void *vm_malloc(unsigned int size)
 {
@@ -209,6 +213,11 @@ static int32_t has_feature(wasm_exec_env_t env, uint32_t bit)
     if (bit == ASTER_FEATURE_PSRAM)
         return true;
 #ifndef ASTER_IDF_HOST_TEST
+    if (bit == ASTER_FEATURE_GRAPHICS_ACCEL)
+        return aster_device_has(ASTER_DEVICE_METHOD_raster_info) &&
+               aster_device_has(ASTER_DEVICE_METHOD_raster_render);
+    if (bit == ASTER_FEATURE_CLI)
+        return true;
     if (bit == ASTER_FEATURE_WIFI)
         return aster_idf_wifi_available();
     if (bit == ASTER_FEATURE_AUDIO_INPUT || bit == ASTER_FEATURE_AUDIO_OUTPUT ||
@@ -287,7 +296,21 @@ static void app_log(wasm_exec_env_t env, uint32_t level, uint32_t offset, uint32
     fflush(stdout);
 }
 
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+#define ASTER_APP_EXTENSION_PORT 1
+#define APP_PERMITTED(env, bit) ((void)(env), aster_idf_has_permission(bit))
+static bool raster_batch_frame;
+#define APP_RASTER_BATCH_COMPLETED() (raster_batch_frame = true)
+#else
+#define ASTER_APP_EXTENSION_PORT 0
+#endif
+#include "../../../shared/port/app_extensions.inc"
+
 static NativeSymbol symbols[] = {
+    {"aster_gfx_accel_get_info", (void *)n_gfx_accel_info, "(ii)i", NULL},
+    {"aster_gfx_accel_render", (void *)n_gfx_accel_render, "(ii)i", NULL},
+    {"aster_gfx_accel_render_batch", (void *)n_gfx_accel_render_batch, "(ii)i", NULL},
+    {"aster_cli_exec", (void *)n_cli_exec, "(iiii)i", NULL},
     {"aster_system_get_abi_version", (void *)abi_version, "()i", NULL},
     {"aster_system_get_info", (void *)system_info, "(ii)i", NULL},
     {"aster_system_has_feature", (void *)has_feature, "(i)i", NULL},
@@ -434,11 +457,26 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
     init.native_module_name = "env";
     init.native_symbols = symbols;
     init.n_native_symbols = sizeof(symbols) / sizeof(symbols[0]);
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+    const bool bench_rows = id && strcmp(id, "local.soft3droom") == 0;
+    if (bench_rows)
+        init.max_thread_num = 1;
+#endif
     if (!wasm_runtime_full_init(&init)) {
         free(bytes);
         return 2;
     }
     uint32_t extra_count;
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+    if (bench_rows) {
+        NativeSymbol *private_imports = aster_bench_rows_symbols(&extra_count);
+        if (!wasm_runtime_register_natives("env", private_imports, extra_count)) {
+            wasm_runtime_destroy();
+            free(bytes);
+            return 2;
+        }
+    }
+#endif
     NativeSymbol *extra = aster_idf_graphics_symbols(&extra_count);
     if (!wasm_runtime_register_natives("env", extra, extra_count)) {
         wasm_runtime_destroy();
@@ -560,6 +598,12 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         fprintf(stderr, "runtime: %s\n", error);
         goto cleanup;
     }
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+    /* WAMR's split keeps the two auxiliary stacks disjoint for this app. */
+    if (bench_rows)
+        aster_bench_rows_set_owner(env);
+    else
+#endif
     if (!aster_idf_bind_main_aux_stack(env)) {
         fprintf(stderr, "runtime: invalid main auxiliary stack region\n");
         goto cleanup;
@@ -677,6 +721,9 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         event->type = ASTER_EVENT_FRAME;
         event->timestamp_ms = (uint64_t)esp_timer_get_time() / 1000;
         event->u.frame.frame = frame;
+#if ASTER_APP_EXTENSION_PORT
+        raster_batch_frame = false;
+#endif
         args[0] = event_offset;
         if (!call(instance, env, "aster_app_event", 1, args))
             goto cleanup;
@@ -704,6 +751,23 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         }
         TickType_t ticks = remaining > 0 ? pdMS_TO_TICKS((uint32_t)(remaining / 1000)) : 0;
         /* Always yield for watchdog/stop handling, including overloaded APPs. */
+#if ASTER_APP_EXTENSION_PORT
+        /* Synchronous tile pairs already yield while joining the worker.
+         * Keep a periodic idle slot for short joins and watchdog service. */
+        if (raster_batch_frame && remaining <= 0 && frame % 8 != 0) {
+            taskYIELD();
+            continue;
+        }
+#endif
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+        /* The dual-lane benchmark already blocks on joins. When overrun,
+         * avoid a full extra tick after most frames while retaining a
+         * periodic idle slot even if the helper finishes first every time. */
+        if (bench_rows && remaining <= 0 && aster_bench_fast_frame_pacing() && frame % 8 != 0) {
+            taskYIELD();
+            continue;
+        }
+#endif
         vTaskDelay(ticks ? ticks : 1);
     }
     wasm_runtime_module_free(instance, event_offset);
@@ -713,6 +777,10 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         goto cleanup;
     result = exited ? exit_code : atomic_load(&stop_requested) ? 0 : 124;
 cleanup:
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+    if (bench_rows)
+        aster_bench_rows_cleanup();
+#endif
     aster_idf_timers_cleanup();
     instance_lock();
     active_instance = NULL;
@@ -722,6 +790,7 @@ cleanup:
 #ifdef ESP_PLATFORM
 #ifndef ASTER_IDF_HOST_TEST
     extern void aster_idf_network_cleanup(void);
+    aster_device_raster_release();
     aster_idf_network_cleanup();
     extern void aster_idf_audio_cleanup(void);
     aster_idf_audio_cleanup();

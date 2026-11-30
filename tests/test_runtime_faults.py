@@ -56,7 +56,8 @@ int main(void){
 #define CONFIG_ASTER_LVGL 1
 #define IS_ENABLED(x) (x)
 typedef struct {void *exec_env,*module_inst,*module,*img;} aster_app_ctx_t;
-static int files=1,sprites=1,frames=1,network=1,audio=1,env=1,instance=1,module=1,image=1;
+static int files=1,sprites=1,frames=1,network=1,audio=1,env=1,instance=1,module=1,image=1,raster=1;
+static void aster_device_raster_release(void){assert(raster);raster--;}
 static void aster_gfx_drop_all(void){sprites=0;}
 static void aster_native_frame_release(aster_app_ctx_t *ctx){(void)ctx;frames=0;}
 static void aster_native_release_network(aster_app_ctx_t *ctx){(void)ctx;assert(!frames);network=0;}
@@ -70,7 +71,7 @@ static void aster_psram_free(void *p){assert(p&&!module&&image);image--;}
 int main(void){
  aster_app_ctx_t c={(void*)1,(void*)2,(void*)3,(void*)4};
  ctx_cleanup(&c);ctx_cleanup(&c);ctx_cleanup(NULL);
- assert(!files&&!sprites&&!frames&&!network&&!audio&&!env&&!instance&&!module&&!image);
+ assert(!files&&!sprites&&!frames&&!network&&!audio&&!env&&!instance&&!module&&!image&&!raster);
  assert(!c.exec_env&&!c.module_inst&&!c.module&&!c.img);return 0;
 }
 ''')
