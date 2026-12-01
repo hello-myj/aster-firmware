@@ -86,6 +86,6 @@ set(ASTER_BOARD_AUDIO_SOURCES "${CMAKE_CURRENT_LIST_DIR}/port/audio_wiring.c")
 
 设备操作表提供 `raster_info`、`raster_render`、`raster_release` 和可选的 `raster_render_batch`。前两项同时存在时报告 `ASTER_FEATURE_GRAPHICS_ACCEL`。后端接收经运行时解析的内存视图和固定宽度 tile 描述。需校验所有间接访问、尺寸、数组数量和输出范围，调用完成前发布结果，APP 退出时释放临时资源。公共算法位于 `common/graphics`。新板可复用现有算法实现，或按同一 profile 实现自己的后端和上限。
 
-鱼鹰光电 P4C5 由 `aster_board.cmake` 选择 `raster565_sram` 适配器。Kconfig 开关 `ASTER_BOARD_RASTER_ACCEL` 控制是否编入后端。单个条带最大 10240 像素。启用 `ASTER_BOARD_RASTER_PARALLEL` 时增加双条带能力，首次提交才创建原生任务并分配第二套 SRAM 缓冲。两个条带都完成且输出范围不重叠才发布。退出 APP 时先回收任务，再释放 SRAM。其他板可以只提供单块后端。支持索引扫描线段的后端另报告 INDEXED_RUNS profile，让 APP 可提交边界增量，并在固件内展开逐行指令。显示仍走原有 RGB565 输出接口。书房 AOT 双核行任务属于独立实验开关。
+鱼鹰光电 P4C5 由 `aster_board.cmake` 选择 `raster565_sram` 适配器。Kconfig 开关 `ASTER_BOARD_RASTER_ACCEL` 控制是否编入后端。单个条带最大 10240 像素。启用 `ASTER_BOARD_RASTER_PARALLEL` 时增加双条带能力，首次提交才创建原生任务并分配第二套 SRAM 缓冲。两个条带都完成且输出范围不重叠才发布。退出 APP 时先回收任务，再释放 SRAM。其他板可以只提供单块后端。支持索引扫描线段的后端另报告 `INDEXED_RUNS` profile，让 APP 可提交边界增量，并在固件内展开逐行指令。显示通过原有 RGB565 surface 接口。书房 AOT 行任务的实验开关 `ASTER_P4_BENCHMARK_ROWS` 默认关闭，与公开的 `aster_gfx_accel_*` 接口独立。
 
 APP CLI 由 `common/port/aster_cli.c` 按命令清单分发到已有设备和系统服务。ESP-IDF 和 Zephyr 共用命令解析、返回码与权限规则。

@@ -48,6 +48,12 @@ aster sys info
 
 下拉快捷设置进入 Wi-Fi 或个人热点。热点地址为 `192.168.4.1/24`，DHCP 从 `192.168.4.10` 起，不提供 NAT。
 
+## ABI 4.7 图形加速与应用命令
+
+鱼鹰 P4C5 的 RGB565 光栅后端可并行绘制两个独立条带。APP 查询 `ASTER_FEATURE_GRAPHICS_ACCEL` 和后端限制，按设备能力选择双条带、单条带或软件绘制。应用负责场景更新、投影和裁剪，结果通过 surface 接口显示。[板级适配](docs/platform-adapter-api.md#可选-rgb565-光栅加速) · [3D 基准测试](https://github.com/hello-myj/aster-apps/tree/main/GraphicsBench)
+
+`aster_cli_exec` 提供应用内设备查询和控制。APP 在清单中申请 `cli`，重连 Wi-Fi 还需 `wifi` 权限。固件按命令清单处理请求。[SDK 开发手册](https://github.com/hello-myj/aster-sdk/blob/main/docs/app-development.md#abi-47-图形加速和-app-cli)
+
 ## 网络
 
 默认随 Wi-Fi 启用。APP 使用六个导入：`aster_net_info`、`aster_net_open`、`aster_net_io`、`aster_net_status`、`aster_net_cancel`、`aster_net_close`。设备 shell 仍用 `aster net` 做诊断。
