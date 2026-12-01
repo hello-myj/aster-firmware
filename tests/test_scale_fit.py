@@ -97,3 +97,45 @@ int main(void) {
  return 0;
 }
 ''')
+
+    def test_idf_packed_ratios_match_nearest_neighbor(self):
+        source = (ROOT / 'systems/espidf/components/aster_runtime/graphics.c').read_text()
+        code = source[source.index('static void expand_rgb565_row_3_over_2'):
+                      source.index('static int present_scaled_source')]
+        run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+''' + code + r'''
+int main(void)
+{
+    const uint32_t sizes[][4] = {
+        {4, 2, 6, 3}, {28, 18, 42, 27}, {320, 320, 480, 480},
+        {6, 3, 8, 4}, {360, 360, 480, 480},
+        {8, 5, 16, 10}, {240, 240, 480, 480},
+    };
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        const uint32_t w = sizes[i][0], h = sizes[i][1];
+        const uint32_t dw = sizes[i][2], dh = sizes[i][3];
+        uint16_t *src = malloc(w * h * sizeof(*src));
+        uint16_t *dst = malloc((dw * dh + 2) * sizeof(*dst));
+        assert(src && dst);
+        dst[0] = dst[dw * dh + 1] = 0xdead;
+        for (unsigned p = 0; p < w * h; p++)
+            src[p] = (uint16_t)((p * 313u) ^ 0x84e3u);
+        assert(expand_rgb565_exact(src, dst + 1, w, h, dw, dh));
+        for (unsigned y = 0; y < dh; y++)
+            for (unsigned x = 0; x < dw; x++)
+                assert(dst[1 + y * dw + x] == src[(y * h / dh) * w + x * w / dw]);
+        assert(dst[0] == 0xdead && dst[dw * dh + 1] == 0xdead);
+        free(dst);
+        free(src);
+    }
+    uint16_t guard = 0xbeef;
+    assert(!expand_rgb565_exact(&guard, &guard, 5, 10, 10, 20));
+    assert(guard == 0xbeef);
+    return 0;
+}
+''')

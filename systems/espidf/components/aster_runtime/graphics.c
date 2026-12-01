@@ -191,6 +191,79 @@ void aster_idf_map_touch(aster_event_t *event)
     event->u.touch.y = ty >= h ? surface.height - 1 : (uint64_t)ty * surface.height / h;
 }
 
+/* Packed nearest-neighbor row expansions for common full-panel fit ratios. */
+static void expand_rgb565_row_3_over_2(const uint16_t *source, uint16_t *dest, uint32_t width)
+{
+    for (uint32_t col = 0; col < width; col += 4, source += 4, dest += 6) {
+        uint32_t ab, cd;
+        memcpy(&ab, source, sizeof(ab));
+        memcpy(&cd, source + 2, sizeof(cd));
+        const uint32_t a = ab & 0xffffu;
+        const uint32_t c = cd & 0xffffu;
+        const uint32_t expanded[] = {a | (a << 16), (ab >> 16) | (c << 16), cd};
+        memcpy(dest, expanded, sizeof(expanded));
+    }
+}
+
+static void expand_rgb565_row_4_over_3(const uint16_t *source, uint16_t *dest, uint32_t width)
+{
+    for (uint32_t col = 0; col < width; col += 6, source += 6, dest += 8) {
+        uint32_t ab, cd, ef;
+        memcpy(&ab, source, sizeof(ab));
+        memcpy(&cd, source + 2, sizeof(cd));
+        memcpy(&ef, source + 4, sizeof(ef));
+        const uint32_t a = ab & 0xffffu;
+        const uint32_t d = cd >> 16;
+        const uint32_t expanded[] = {a | (a << 16), (ab >> 16) | (cd << 16), d | (d << 16), ef};
+        memcpy(dest, expanded, sizeof(expanded));
+    }
+}
+
+static void expand_rgb565_row_2x(const uint16_t *source, uint16_t *dest, uint32_t width)
+{
+    for (uint32_t col = 0; col < width; col += 2, source += 2, dest += 4) {
+        uint32_t ab;
+        memcpy(&ab, source, sizeof(ab));
+        const uint32_t a = ab & 0xffffu;
+        const uint32_t expanded[] = {a | (a << 16), (ab >> 16) | (ab & 0xffff0000u)};
+        memcpy(dest, expanded, sizeof(expanded));
+    }
+}
+
+typedef void (*rgb565_expand_row_t)(const uint16_t *source, uint16_t *dest, uint32_t width);
+
+static bool expand_rgb565_exact(const uint16_t *source, uint16_t *dest, uint32_t width,
+                                uint32_t height, uint32_t out_width, uint32_t out_height)
+{
+    rgb565_expand_row_t expand_row;
+    uint32_t rows;
+    if (width % 2 == 0 && out_width == 2 * width && out_height == 2 * height) {
+        expand_row = expand_rgb565_row_2x;
+        rows = 1;
+    } else if (width % 4 == 0 && height % 2 == 0 &&
+               2 * out_width == 3 * width && 2 * out_height == 3 * height) {
+        expand_row = expand_rgb565_row_3_over_2;
+        rows = 2;
+    } else if (width % 6 == 0 && height % 3 == 0 &&
+               3 * out_width == 4 * width && 3 * out_height == 4 * height) {
+        expand_row = expand_rgb565_row_4_over_3;
+        rows = 3;
+    } else {
+        return false;
+    }
+
+    // Each ratio repeats the first input row of every group.
+    for (uint32_t row = 0; row < height; row += rows) {
+        expand_row(source, dest, width);
+        memcpy(dest + out_width, dest, out_width * sizeof(*dest));
+        for (uint32_t i = 1; i < rows; i++)
+            expand_row(source + i * width, dest + (i + 1) * out_width, width);
+        dest += (rows + 1) * out_width;
+        source += rows * width;
+    }
+    return true;
+}
+
 static int present_scaled_source(const uint16_t *source)
 {
     if (!source || !scaled_pixels)
@@ -201,12 +274,17 @@ static int present_scaled_source(const uint16_t *source)
                    : 0;
     uint32_t w, h, x, y;
     fit_geometry(&w, &h, &x, &y);
+    if (w == io.width && h == io.height &&
+        expand_rgb565_exact(source, scaled_pixels, surface.width, surface.height, w, h)) {
+        return guest_present((const uint8_t *)scaled_pixels, 0, 0, w, h, w) ? ASTER_EIO : 0;
+    }
     /* The mapping is separable: divide once per column/row, rather than two
      * software 64-bit divisions for every destination pixel on RV32. */
     uint16_t columns[480];
     for (uint32_t col = 0; col < w; col++)
         columns[col] = (uint64_t)col * surface.width / w;
-    memset(scaled_pixels, 0, (size_t)io.width * io.height * 2);
+    if (w != io.width || h != io.height)
+        memset(scaled_pixels, 0, (size_t)io.width * io.height * 2);
     for (uint32_t row = 0; row < h; row++) {
         const uint16_t *src = source + ((uint64_t)row * surface.height / h) * surface.width;
         uint16_t *dst = scaled_pixels + (y + row) * io.width + x;
