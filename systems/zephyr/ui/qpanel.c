@@ -847,7 +847,8 @@ void aster_bluetooth_settings_open(lv_obj_t *parent, void (*close_owner)(void))
 	no_scroll(bt_root);
 	lv_obj_t *title = mk_label(bt_root, "蓝牙", s_pal.fg, 0);
 	lv_obj_set_pos(title, 16, 20);
-	mk_button(bt_root, w - 78, 10, 66, 40, "返回", bt_close, NULL);
+	lv_obj_t *back = mk_button(bt_root, w - 78, 10, 66, 40, "返回", bt_close, NULL);
+	lv_obj_set_ext_click_area(back, 4);
 	bt_status = mk_label(bt_root, "", s_pal.dim, 0);
 	lv_obj_set_pos(bt_status, 16, 65);
 	lv_obj_set_width(bt_status, w - 32);

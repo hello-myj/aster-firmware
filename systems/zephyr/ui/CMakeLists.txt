@@ -29,6 +29,7 @@ target_sources(app PRIVATE
 	install_progress.c
     ${ASTER_ROOT}/systems/shared/port/deploy_ui.c
 	ui_font.c
+	launcher/keyboard.c
 	font_sd.c
 	ui_gfx.c
 	pp_gfx.c

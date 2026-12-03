@@ -6,6 +6,8 @@
  * Native Wi-Fi and personal-hotspot settings. Radio work stays off the UI thread.
  */
 #include "wifi_settings.h"
+#include "wifi_editor_layout.h"
+#include "launcher/keyboard.h"
 #include "aster_platform.h"
 #include "ui_font.h"
 #include "font_sd.h"
@@ -40,43 +42,19 @@ enum page { WIFI_LIST, WIFI_JOIN, WIFI_DETAILS, WIFI_FORGET_CONFIRM, HOTSPOT, HO
 static enum page page;
 static void (*owner_close)(void);
 static lv_obj_t *root, *connection_name, *connection_info, *networks, *scan_label;
-static lv_obj_t *ssid_field, *password_field, *keyboard, *input, *hint, *toast;
+static lv_obj_t *ssid_field, *password_field, *input, *hint, *toast;
+static aster_launcher_keyboard_t *keyboard;
+static lv_obj_t *ssid_label, *password_label, *reveal_button, *submit_button;
+static struct wifi_editor_layout editor;
 static lv_obj_t *hotspot_switch, *hotspot_name, *hotspot_info;
 static aster_wifi_ap_t aps[ASTER_WIFI_AP_MAX];
 static int ap_count, w, h;
 static uint32_t pending;
 static uint32_t toast_until;
-static bool caps, numeric, symbols;
 static bool require_password;
 static aster_wifi_hotspot_status_t ap_state;
 static void show(enum page next, const char *ssid);
-
-/* clang-format off */
-static const char *const letters[] = {
- "q","w","e","r","t","y","u","i","o","p","\n",
- "a","s","d","f","g","h","j","k","l","\n",
- "z","x","c","v","b","n","m","-","_","\n",
- "123","Aa","空格","删除","完成",""
-};
-static const char *const capitals[] = {
- "Q","W","E","R","T","Y","U","I","O","P","\n",
- "A","S","D","F","G","H","J","K","L","\n",
- "Z","X","C","V","B","N","M","-","_","\n",
- "123","Aa","空格","删除","完成",""
-};
-static const char *const digits[] = {
- "1","2","3","4","5","6","7","8","9","0","\n",
- "!","@","#","$","%","^","&","*","(",")","\n",
- "+","=","[","]","{","}","/","\\",".",",","\n",
- "abc","#+=","空格","删除","完成",""
-};
-static const char *const punctuation[] = {
- ":",";","'","\"","?","<",">","|","~","`","\n",
- "!","@","#","$","%","^","&","*","(",")","\n",
- "+","=","[","]","{","}","/","\\",".",",","\n",
- "abc","123","空格","删除","完成",""
-};
-/* clang-format on */
+static void editor_keyboard(bool shown);
 
 static void style(lv_obj_t *o, int x, int y, int width, int height, uint32_t color)
 {
@@ -144,8 +122,7 @@ static void notify(const char *s)
 
 static void failed(int err)
 {
-	if (keyboard)
-		lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+	editor_keyboard(false);
 	switch (err) {
 	case -EBUSY:
 		notify("正在处理，请稍候");
@@ -311,6 +288,45 @@ static void list_rows(void)
 		text(networks, "未发现网络，点击扫描重试", 8, 14, w - 24, MUTED);
 }
 
+static int editor_px(int value)
+{
+	return aster_launcher_keyboard_px(editor.keyboard.scale, value);
+}
+
+static void editor_visibility(lv_obj_t *obj, bool visible)
+{
+	if (visible)
+		lv_obj_clear_flag(obj, LV_OBJ_FLAG_HIDDEN);
+	else
+		lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void editor_keyboard(bool shown)
+{
+	if (!ssid_field || !password_field)
+		return;
+	if (shown)
+		shown = aster_launcher_keyboard_show(keyboard, input);
+	else
+		aster_launcher_keyboard_hide(keyboard);
+	bool single = shown && editor.single_field;
+	bool ssid = input == ssid_field;
+
+	/* Short landscape screens have room to edit a single field above the
+	 * keyboard. Closing it restores both fields without changing their text. */
+	lv_obj_set_y(password_label, editor_px(single ? 48 : 116));
+	lv_obj_set_y(password_field, editor_px(single ? 72 : 140));
+	lv_obj_set_y(reveal_button, editor_px(single ? 44 : 112));
+	editor_visibility(ssid_label, !single || ssid);
+	editor_visibility(ssid_field, !single || ssid);
+	editor_visibility(password_label, !single || !ssid);
+	editor_visibility(password_field, !single || !ssid);
+	editor_visibility(reveal_button, !single || !ssid);
+	editor_visibility(hint, !shown || editor.show_hint);
+	lv_obj_set_y(submit_button, shown ? editor.submit_y : h - editor_px(48));
+	editor_visibility(submit_button, !shown || editor.show_submit);
+}
+
 static void field_focus(lv_obj_t *o)
 {
 	input = o;
@@ -318,7 +334,7 @@ static void field_focus(lv_obj_t *o)
 	lv_obj_set_style_border_width(password_field, input == password_field ? 1 : 0, 0);
 	lv_obj_add_state(input, LV_STATE_FOCUSED);
 	lv_obj_clear_state(input == ssid_field ? password_field : ssid_field, LV_STATE_FOCUSED);
-	lv_obj_clear_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+	editor_keyboard(true);
 }
 
 static void field_cb(lv_event_t *e)
@@ -333,35 +349,10 @@ static void reveal_cb(lv_event_t *e)
 	set_text(lv_obj_get_child(lv_event_get_target_obj(e), 0), hidden ? "隐藏" : "显示");
 }
 
-static void key_cb(lv_event_t *e)
+static void keyboard_done(lv_event_t *event)
 {
-	(void)e;
-	uint32_t i = lv_buttonmatrix_get_selected_button(keyboard);
-	const char *key = lv_buttonmatrix_get_button_text(keyboard, i);
-	if (!key || !input)
-		return;
-	if (!strcmp(key, "完成")) {
-		lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
-		return;
-	}
-	if (!strcmp(key, "删除")) {
-		lv_textarea_delete_char(input);
-		return;
-	}
-	if (!strcmp(key, "Aa")) {
-		caps = !caps;
-		numeric = symbols = false;
-	} else if (!strcmp(key, "123") || !strcmp(key, "abc") || !strcmp(key, "#+=")) {
-		numeric = strcmp(key, "abc") != 0;
-		symbols = !strcmp(key, "#+=");
-	} else {
-		lv_textarea_add_text(input, !strcmp(key, "空格") ? " " : key);
-		return;
-	}
-	lv_buttonmatrix_set_map(keyboard, symbols   ? punctuation
-	                                  : numeric ? digits
-	                                  : caps    ? capitals
-	                                            : letters);
+	(void)event;
+	editor_keyboard(false);
 }
 
 static void submit_cb(lv_event_t *e)
@@ -414,32 +405,97 @@ static void hotspot_toggle_cb(lv_event_t *e)
 static lv_obj_t *field(int y, const char *value, int max)
 {
 	lv_obj_t *o = lv_textarea_create(root);
-	style(o, 12, y, w - 24, 36, PANEL);
-	lv_obj_set_style_radius(o, 8, 0);
-	lv_obj_set_style_border_color(o, lv_color_hex(ACCENT), 0);
-	lv_obj_set_style_pad_left(o, 8, 0);
-	lv_obj_set_style_pad_top(o, 7, 0);
 	lv_textarea_set_one_line(o, true);
+	const lv_font_t *font = aster_ui_font(editor_px(16));
+	int height = editor_px(36);
+	style(o, editor.form_x, editor_px(y), editor.form_w, height, PANEL);
+	lv_obj_set_style_radius(o, editor_px(8), 0);
+	lv_obj_set_style_border_color(o, lv_color_hex(ACCENT), 0);
+	lv_obj_set_style_text_font(o, font, 0);
+	lv_obj_set_style_pad_left(o, editor_px(8), 0);
+	lv_obj_set_style_pad_right(o, editor_px(8), 0);
+	lv_obj_set_style_pad_top(o, MAX(0, (height - lv_font_get_line_height(font)) / 2 - 1), 0);
 	lv_textarea_set_max_length(o, max);
+	aster_ui_font_warm(editor_px(16), value);
 	lv_textarea_set_text(o, value);
 	lv_obj_add_event_cb(o, field_cb, LV_EVENT_CLICKED, NULL);
 	return o;
+}
+
+static lv_obj_t *editor_label(const char *s, int y, uint32_t color)
+{
+	lv_obj_t *label = text(root, s, editor.form_x, editor_px(y), editor.form_w, color);
+	lv_obj_set_style_text_font(label, aster_ui_font(editor_px(16)), 0);
+	return label;
+}
+
+static lv_obj_t *editor_button(const char *s, int x, int y, int width, int height,
+				lv_event_cb_t cb)
+{
+	lv_obj_t *b = button(root, s, x, y, width, height, cb, NULL);
+	lv_obj_set_style_text_font(lv_obj_get_child(b, 0), aster_ui_font(editor_px(16)), 0);
+	return b;
 }
 
 static void header(const char *title, lv_event_cb_t cb)
 {
 	lv_obj_t *l = text(root, title, 12, 8, w - 66, FG);
 	lv_obj_set_style_text_font(l, aster_ui_font(20), 0);
-	button(root, page == WIFI_LIST ? "关闭" : "返回", w - 54, 6, 46, 28, cb, NULL);
+	lv_obj_t *back = button(root, page == WIFI_LIST ? "关闭" : "返回",
+				w - 54, 6, 46, 28, cb, NULL);
+	lv_obj_set_ext_click_area(back, 8);
 }
 
 static void reset_view(void)
 {
 	connection_name = connection_info = networks = scan_label = NULL;
-	ssid_field = password_field = keyboard = input = hint = toast = NULL;
+	ssid_field = password_field = input = hint = toast = NULL;
+	keyboard = NULL;
+	ssid_label = password_label = reveal_button = submit_button = NULL;
 	hotspot_switch = hotspot_name = hotspot_info = NULL;
 	if (root)
 		lv_obj_clean(root);
+}
+
+static void build_editor(const char *selected)
+{
+	editor = wifi_editor_geometry(w, h);
+	int size = editor_px(16);
+	int title_size = editor_px(20);
+	const char *title = page == WIFI_JOIN ? "连接网络" : "设置个人热点";
+	const char *description = page == HOTSPOT_EDIT
+	                                 ? (ap_state.configured ? "留空可保留原密码"
+	                                                        : "请设置至少8位连接密码")
+	                          : require_password ? "请输入热点的连接密码"
+	                                             : "开放网络的密码可留空";
+	aster_ui_font_warm(title_size, title);
+	aster_ui_font_warm(size, "网络名称热点连接密码显示隐藏返回保存并开启");
+	aster_ui_font_warm(size, description);
+	int right = editor.form_x + editor.form_w;
+	int action_w = editor_px(54);
+	lv_obj_t *heading = text(root, title, editor.form_x, editor_px(8),
+	                         editor.form_w - action_w - editor_px(8), FG);
+	lv_obj_set_style_text_font(heading, aster_ui_font(title_size), 0);
+	lv_obj_t *back = editor_button("返回", right - action_w, editor_px(6), action_w,
+	                               editor_px(32), page == WIFI_JOIN ? wifi_cb : hotspot_cb);
+	lv_obj_set_ext_click_area(back, editor_px(6));
+	ssid_label = editor_label(page == HOTSPOT_EDIT ? "热点名称" : "网络名称", 48, MUTED);
+	ssid_field = field(72, selected, 32);
+	password_label = editor_label("连接密码", 116, MUTED);
+	reveal_button = editor_button("显示", right - action_w, editor_px(112), action_w,
+	                              editor_px(26), reveal_cb);
+	password_field = field(140, "", page == HOTSPOT_EDIT ? 63 : 64);
+	lv_textarea_set_password_mode(password_field, true);
+	hint = editor_label(description, 184, MUTED);
+	submit_button = editor_button(page == WIFI_JOIN ? "连接" : "保存并开启", editor.form_x,
+	                              h - editor_px(48), editor.form_w, editor_px(36), submit_cb);
+	lv_obj_set_style_bg_color(submit_button, lv_color_hex(ACCENT), 0);
+	lv_obj_set_style_text_color(lv_obj_get_child(submit_button, 0), lv_color_hex(BG), 0);
+	const aster_launcher_keyboard_theme_t keyboard_theme = {PANEL, RULE, FG};
+	keyboard = aster_launcher_keyboard_create(root, &editor.keyboard, &keyboard_theme);
+	if (keyboard)
+		lv_obj_add_event_cb(aster_launcher_keyboard_get_obj(keyboard), keyboard_done,
+				    LV_EVENT_READY, NULL);
 }
 
 static void show(enum page next, const char *ssid)
@@ -469,38 +525,7 @@ static void show(enum page next, const char *ssid)
 		lv_obj_set_scroll_dir(networks, LV_DIR_VER);
 		list_rows();
 	} else if (page == WIFI_JOIN || page == HOTSPOT_EDIT) {
-		header(page == WIFI_JOIN ? "连接网络" : "设置个人热点",
-		       page == WIFI_JOIN ? wifi_cb : hotspot_cb);
-		text(root, page == HOTSPOT_EDIT ? "热点名称" : "网络名称", 12, 48, w - 24, MUTED);
-		ssid_field = field(72, selected, 32);
-		text(root, "连接密码", 12, 116, w - 24, MUTED);
-		button(root, "显示", w - 58, 112, 46, 26, reveal_cb, NULL);
-		password_field = field(140, "", page == HOTSPOT_EDIT ? 63 : 64);
-		lv_textarea_set_password_mode(password_field, true);
-		hint = text(root,
-		            page == HOTSPOT_EDIT ? (ap_state.configured ? "留空可保留原密码"
-		                                                        : "请设置至少8位连接密码")
-		            : require_password   ? "请输入热点的连接密码"
-		                                 : "开放网络的密码可留空",
-		            12, 184, w - 24, MUTED);
-		lv_obj_t *submit = button(root, page == WIFI_JOIN ? "连接" : "保存并开启", 12,
-		                          h - 48, w - 24, 36, submit_cb, NULL);
-		lv_obj_set_style_bg_color(submit, lv_color_hex(ACCENT), 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(submit, 0), lv_color_hex(BG), 0);
-		keyboard = lv_buttonmatrix_create(root);
-		style(keyboard, 4, h - 124, w - 8, 120, PANEL);
-		lv_obj_set_style_pad_row(keyboard, 3, 0);
-		lv_obj_set_style_pad_column(keyboard, 2, 0);
-		lv_obj_set_style_text_font(keyboard, aster_ui_font(16), LV_PART_ITEMS);
-		lv_obj_set_style_text_color(keyboard, lv_color_hex(FG), LV_PART_ITEMS);
-		lv_obj_set_style_bg_color(keyboard, lv_color_hex(RULE), LV_PART_ITEMS);
-		lv_obj_set_style_border_width(keyboard, 0, LV_PART_ITEMS);
-		lv_obj_set_style_shadow_width(keyboard, 0, LV_PART_ITEMS);
-		lv_obj_set_style_pad_all(keyboard, 0, LV_PART_ITEMS);
-		caps = numeric = symbols = false;
-		lv_buttonmatrix_set_map(keyboard, letters);
-		lv_obj_add_event_cb(keyboard, key_cb, LV_EVENT_VALUE_CHANGED, NULL);
-		lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+		build_editor(selected);
 	} else if (page == HOTSPOT) {
 		header("个人热点", wifi_cb);
 		lv_obj_t *card = lv_obj_create(root);

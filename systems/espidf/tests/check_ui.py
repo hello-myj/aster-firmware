@@ -71,6 +71,7 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
         for name in (
             "launcher/flux.c",
             "launcher/flux_font.c",
+            "launcher/keyboard.c",
             "gesture.c",
             "qpanel.c",
             "wifi_settings.c",

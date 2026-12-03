@@ -198,6 +198,7 @@ static aster_launcher_slider_stats_t slider_stats;
 static uint64_t save_due;
 static char remove_id[64], remove_name[40];
 static lv_obj_t *root, *body, *stage, *bar_time, *description, *position, *pull_label, *handle;
+static lv_obj_t *back_button;
 static lv_obj_t *filter_label, *modal, *toast, *clock_value, *clock_date, *wifi_state;
 static lv_obj_t *battery_label, *power_label, *timeout_button;
 static lv_obj_t *battery_body, *battery_terminal, *battery_fill;
@@ -365,6 +366,8 @@ static void clicked(lv_event_t *e)
     action = (int)(intptr_t)lv_event_get_user_data(e);
     aster_service_logf(3, "flux: action %d", action);
 }
+
+#define FLUX_MIN_TAP_PX 44
 
 static lv_obj_t *button(lv_obj_t *parent, const char *label, int x, int y, int w, int h,
                         uint32_t color, int act)
@@ -1149,8 +1152,12 @@ static void build_home(void)
 {
     bool lckfb = (view_w < 320);
     text(body, "流光", 16, 0, 110, FG, 20, 320);
-    lv_obj_t *filter = button(body, NULL, lckfb ? 236 : 250, lckfb ? 0 : 8, lckfb ? 68 : 53,
-                              lckfb ? 36 : 25, 0x22261f, ACT_FILTERS);
+    const int filter_w = lckfb ? 68 : 53;
+    const int filter_h = lckfb ? 36 : 25;
+    lv_obj_t *filter = button(body, NULL, lckfb ? 236 : 250, lckfb ? 0 : 8,
+                              filter_w, filter_h, 0x22261f, ACT_FILTERS);
+    const int short_edge = MIN(ax(filter_w), ay(filter_h));
+    lv_obj_set_ext_click_area(filter, MAX(0, (FLUX_MIN_TAP_PX - short_edge + 1) / 2));
     lv_obj_set_style_border_width(filter, 1, 0);
     lv_obj_set_style_border_color(filter, lv_color_hex(0x394330), 0);
     filter_label =
@@ -1158,7 +1165,6 @@ static void build_home(void)
     if (lckfb) {
         lv_obj_set_style_text_align(filter_label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_center(filter_label);
-        lv_obj_set_ext_click_area(filter, 4);
     }
     lv_obj_t *subtitle = text(body, "SCROLL THE MOMENT", 17, 38, 190, 0x91a184, 16, 128);
     position = text(body, "", lckfb ? 211 : 250, 38, lckfb ? 92 : 55, 0x91a184, 16, 128);
@@ -1214,6 +1220,8 @@ static void build_filters(void)
             if (!g || entries[j].group == g)
                 n++;
         lv_obj_t *b = button(body, NULL, 17, 110 + g * 74, 286, 65, group_colors[g], ACT_GROUP + g);
+        /* Grow into the slot without overlapping the next category. */
+        lv_obj_set_height(b, MAX(ay(65), MIN(FLUX_MIN_TAP_PX, ay(73))));
         lv_obj_set_style_radius(b, 3, 0);
         text(b, group_codes[g], 15, 8, 245, 0x253223, 16, 128);
         text(b, group_names[g], 15, 29, 90, 0x253223, 20, 256);
@@ -1239,6 +1247,10 @@ static void build_mixer(void)
     int acts[] = {ACT_WIFI, ACT_BT, ACT_QUIET};
     int art[] = {ICON_WIFI, ICON_BT, ICON_MOON};
     for (int i = 0, column = 0; i < 3; i++) {
+#if defined(__ZEPHYR__) && !defined(CONFIG_ASTER_WIFI)
+        if (acts[i] == ACT_WIFI)
+            continue;
+#endif
         if (i == 1 && !bt)
             continue;
         int columns = bt ? 3 : 2, width = bt ? 90 : 139;
@@ -1384,14 +1396,16 @@ static void show_page(int next)
     body = box(root, 0, 40, 320, 440, next == HOME ? BG : 0x181b18, 0);
     lv_obj_t *brand = lv_obj_get_child(root, 0);
     /* Top bar is independent of page destruction. */
-    lv_obj_t *back = lv_obj_get_child(brand, 0), *name = lv_obj_get_child(brand, 1),
-             *mark = lv_obj_get_child(brand, 2);
+    lv_obj_t *name = lv_obj_get_child(brand, 0), *mark = lv_obj_get_child(brand, 1);
     if (next == HOME) {
-        lv_obj_add_flag(back, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(back_button, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(name, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(mark, LV_OBJ_FLAG_HIDDEN);
     } else {
-        lv_obj_clear_flag(back, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(back_button, LV_OBJ_FLAG_HIDDEN);
+        /* The hit area can extend below the compact visual header. Keep
+         * the sibling above the current page so that area is reachable. */
+        lv_obj_move_foreground(back_button);
         lv_obj_add_flag(name, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1784,10 +1798,6 @@ void aster_launcher_show(void)
     memset(&drag, 0, sizeof(drag));
     root = box(aster_ui_lvgl_screen(), 0, 0, 320, 480, BG, 0);
     lv_obj_t *bar = box(root, 0, 0, 320, 40, BG, 0);
-    lv_obj_t *back = button(bar, NULL, 10, 5, 75, 29, BG, ACT_BACK);
-    icon(back, ICON_LEFT, 9, 7, 14, FG);
-    text(back, "收回", 29, 6, 40, FG, 16, 256);
-    lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, 0);
     bool lckfb = (view_w < 320);
     lv_obj_t *brand_name =
         text(bar, "aster", lckfb ? 36 : 32, lckfb ? 0 : 11, 105, 0xd4e6b2, 16, lckfb ? 288 : 192);
@@ -1807,6 +1817,12 @@ void aster_launcher_show(void)
     if (lckfb) {
         lv_obj_align(bar_time, LV_ALIGN_LEFT_MID, ax(205), 0);
     }
+    /* A root child is not clipped to the height of the visual bar. */
+    back_button = button(root, NULL, 0, 0, 95, 40, BG, ACT_BACK);
+    lv_obj_set_size(back_button, MAX(ax(95), FLUX_MIN_TAP_PX), MAX(ay(40), FLUX_MIN_TAP_PX));
+    icon(back_button, ICON_LEFT, 19, 12, 14, FG);
+    text(back_button, "收回", 39, 11, 40, FG, 16, 256);
+    lv_obj_set_style_bg_opa(back_button, LV_OPA_TRANSP, 0);
     body = NULL;
     show_page(HOME);
     tick_clock();
@@ -1846,7 +1862,7 @@ void aster_launcher_hide(void)
     }
     ribbon_cache_clear();
     sound_return = true;
-    root = body = stage = bar_time = battery_label = power_label = battery_body = battery_terminal =
+    root = body = stage = back_button = bar_time = battery_label = power_label = battery_body = battery_terminal =
         battery_fill = modal = toast = NULL;
     visible = false;
     hold_ms = 0;
