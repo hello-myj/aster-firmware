@@ -104,19 +104,22 @@ int main(void) {
         drag=source[start:source.index('static void show_page',start)]
         cyclic=source[source.index('static int nearest'):source.index('static entry_t *current')]
         start=source.index('static void settle(int target)\n{')
-        settle=source[start:source.index('/* Decide the stroke',start)]
+        settle=source[start:source.index('static struct slider_axis_state slider_axes',start)]
         start=source.index('static void touch(const aster_touch_evt_t *')
         touch=source[start:source.index('/* Geometry, rather than a font glyph',start)]
         run_c(r'''
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
-''' + '#include "' + str(ROOT / 'platform/esp32s3/touch_ui.h') + r'''"
+''' + '#include "' + str(ROOT / 'platform/esp32s3/touch_ui.h') + '"\n#include "' + str(ROOT / 'systems/zephyr/ui/ui_layout.h') + r'''"
 #define CLAMP(v,lo,hi) ((v)<(lo)?(lo):(v)>(hi)?(hi):(v))
 #define aster_service_logf(...) ((void)0)
 ''' + HEADER + r'''
 enum {HOME,MIXER,ASTER_TOUCH_DOWN=1,ASTER_TOUCH_MOVE,ASTER_TOUCH_UP,ACT_OPEN};
 typedef struct {uint32_t x,y,action;} aster_touch_evt_t;
+typedef void lv_indev_t;
+static aster_ui_rect_t launch_touch, ribbon_touch;
+static int launch_distance;
 static int page=HOME,group,count=13,selected[4],phase,from_phase,target_phase,pull,from_pull,action;
 static unsigned scroll_duration;
 static uint64_t now,animation_ms;
@@ -138,6 +141,11 @@ static void event(unsigned ms,unsigned y,unsigned type) {
 }
 int main(void) {
  (void)launcher_touch_ui;(void)launcher_touch_x;(void)launcher_touch_y;
+ const int status = aster_ui_launcher_status_height(320,480);
+ aster_ui_launcher_home_t geometry=aster_ui_launcher_home(320,480,status,24);
+ launch_touch=geometry.launch;launch_touch.y+=status;
+ ribbon_touch=geometry.stage;ribbon_touch.y+=status;
+ launch_distance=launch_touch.w/3;
  event(0,280,ASTER_TOUCH_DOWN);event(100,180,ASTER_TOUCH_MOVE);event(120,160,ASTER_TOUCH_UP);
  assert(animating && coasting && scroll_duration>1000 && target_phase>from_phase+2500);
  assert(selected[0]==1); /* caption follows current card rather than final target */
@@ -176,9 +184,13 @@ int main(void) {
  now=5800;for(int i=0;i<n;i++) touch(&batch[i]);
  assert(!action && !launching && drag.moved); /* out-and-back entirely between frames */
  action=0;animating=false;
- event(5900,425,ASTER_TOUCH_DOWN);
- now=6000;aster_touch_evt_t handle={275,425,ASTER_TOUCH_UP};touch(&handle);
+ const int knob_y=launch_touch.y+launch_touch.h/2;
+ event(5900,knob_y,ASTER_TOUCH_DOWN);
+ now=6000;aster_touch_evt_t handle={275,knob_y,ASTER_TOUCH_UP};touch(&handle);
  assert(launching); /* explicit bottom handle still opens */
+ launching=false;action=0;
+ now=6100;aster_touch_evt_t footer={geometry.previous.x+2, geometry.previous.y+status+2, ASTER_TOUCH_DOWN};
+ touch(&footer);assert(!drag.down); /* The footer button belongs to LVGL. */
  return 0;
 }
 ''')

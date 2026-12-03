@@ -6,6 +6,7 @@
 #include "aster_setup.h"
 #include "aster_platform.h"
 #include "ui_lvgl.h"
+#include "ui_layout.h"
 #include "ui_splash.h"
 #include "system_font.h"
 #include "font_sd.h"
@@ -43,21 +44,21 @@ static void click(lv_event_t *event)
         aster_setup_retry();
 }
 
-static void button(const char *text, int command, int w, int h)
+static void button(const char *text, int command, aster_ui_rect_t rect, int font_px)
 {
     lv_obj_t *o = lv_button_create(root);
-    lv_obj_set_size(o, w - 40, 48);
-    lv_obj_set_pos(o, 20, h - 68);
+    lv_obj_set_size(o, rect.w, rect.h);
+    lv_obj_set_pos(o, rect.x, rect.y);
     lv_obj_set_style_bg_color(o, lv_color_hex(0xd8ff8c), 0);
     lv_obj_set_style_radius(o, 16, 0);
     lv_obj_set_style_shadow_width(o, 0, 0);
     lv_obj_add_event_cb(o, click, LV_EVENT_CLICKED, (void *)(intptr_t)command);
-    lv_obj_t *t = label(o, text, 0, 0, w - 60, 20, 0x211d28);
+    lv_obj_t *t = label(o, text, 0, 0, rect.w - 16, font_px, 0x211d28);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(t);
 }
 
-static void qr(int w, int y)
+static void qr(lv_obj_t *parent, int budget)
 {
     char value[160];
     snprintf(value, sizeof(value), "WIFI:T:WPA;S:%s;P:%s;;", status.ssid, status.password);
@@ -67,10 +68,11 @@ static void qr(int w, int y)
                               qrcodegen_Mask_AUTO, true))
         return;
     unsigned modules = qrcodegen_getSize(code) + 8;
-    unsigned physical_w = aster_ui_lvgl_width(), physical_h = aster_ui_lvgl_height();
-    unsigned physical = physical_w < 360 ? 112 : 152;
-    unsigned qw = physical * w / physical_w,
-             qh = physical * aster_ui_lvgl_layout_height() / physical_h;
+    /* Whole modules keep the code sharp at every screen size. */
+    unsigned qw = (unsigned)budget / modules * modules;
+    unsigned qh = qw;
+    if (!qw)
+        return;
     qr_pixels = aster_os_alloc_external((size_t)qw * qh * 2);
     if (!qr_pixels)
         return;
@@ -87,9 +89,8 @@ static void qr(int w, int y)
                                            .stride = qw * 2},
                                 .data_size = qw * qh * 2,
                                 .data = qr_pixels};
-    lv_obj_t *image = lv_image_create(root);
+    lv_obj_t *image = lv_image_create(parent);
     lv_image_set_src(image, &qr_image);
-    lv_obj_set_pos(image, (w - qw) / 2, y);
 }
 
 static void rebuild(int next)
@@ -110,37 +111,41 @@ static void rebuild(int next)
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(root, 0, 0);
-    label(root, "aster", 24, 18, w - 48, 24, 0xd8ff8c);
-    label(root,
-          next == ASTER_SETUP_WELCOME     ? "01 / 03"
-          : next == ASTER_SETUP_PROVISION ? "02 / 03"
-                                          : "03 / 03",
-          w - 105, 24, 85, 16, 0xa0ae92);
-    heading =
-        label(root, aster_setup_phase_title(status.state.phase), 24, 64, w - 48, 24, 0xf3f3e8);
-    message = label(root, "", 24, 104, w - 48, 16, 0xa0ae92);
+    const aster_ui_metrics_t m = aster_ui_metrics(w, h);
+    int x = (w - m.content_w) / 2;
+    const bool actionable = next == ASTER_SETUP_WELCOME || next == ASTER_SETUP_STORAGE ||
+                            next == ASTER_SETUP_ERROR;
+    const int body_y = m.margin + m.tap;
+    const int footer_y = h - m.margin - m.tap;
+    heading = label(root, aster_setup_phase_title(status.state.phase), x, m.margin,
+                    m.content_w, m.title_font, 0xf3f3e8);
+    lv_obj_t *body = lv_obj_create(root);
+    lv_obj_remove_style_all(body);
+    lv_obj_set_pos(body, x, body_y);
+    lv_obj_set_size(body, m.content_w, (actionable ? footer_y - m.gap : h - m.margin) - body_y);
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(body, m.gap, 0);
+    lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(body, LV_DIR_VER);
+    message = label(body, "", 0, 0, m.content_w, m.body_font, 0xa0ae92);
     bar = numbers = detail = NULL;
     page = next;
+    const aster_ui_rect_t action = {x, footer_y, m.content_w, m.tap};
     if (next == ASTER_SETUP_WELCOME) {
-        lv_label_set_text(
-            message,
-            h < 400 ? "首次使用只需几步\n\n连接网络后，自动下载\n系统字体和商城。\n请勿移除存储卡。"
-                    : "首次使用只需几步\n\n连接网络，下载字体和商城。\n请勿移除存储卡。");
-        if (h >= 400)
-            label(root, "Wi-Fi  /  字体  /  商城", 24, h / 2 + 24, w - 48, 20, 0xd8ff8c);
-        button("开始设置", 1, w, h);
+        lv_label_set_text(message, "首次使用请先连接网络。设备会自动下载系统字体和商城。请保持存储卡连接。");
+        button("开始设置", 1, action, m.body_font);
     } else if (next == ASTER_SETUP_STORAGE) {
-        lv_label_set_text(message, "请插入存储卡\n\n系统需要一张可读写的存储卡。");
-        button("重新检查", 2, w, h);
+        lv_label_set_text(message, "请插入存储卡。系统需要一张可读写的存储卡。");
+        button("重新检查", 2, action, m.body_font);
     } else if (next == ASTER_SETUP_PROVISION) {
-        lv_label_set_text(message, h < 400 ? "扫码连接热点" : "连接下方热点后打开配网页面");
-        int qr_y = h < 400 ? 128 : 139;
-        qr(w, qr_y);
-        int qh = (aster_ui_lvgl_width() < 360 ? 112 : 152) * h / aster_ui_lvgl_height();
+        lv_label_set_text(message, "扫码连接热点，再打开配网页面。");
+        const int size = h < 320 ? 104 : h < 400 ? 120 : 176;
+        qr(body, size < m.content_w ? size : m.content_w);
         char text[192];
         snprintf(text, sizeof(text), "热点  %s\n密码  %s\n地址  http://192.168.4.1", status.ssid,
                  status.password);
-        label(root, text, 24, qr_y + 12 + qh, w - 48, 16, 0xf3f3e8);
+        label(body, text, 0, 0, m.content_w, m.body_font, 0xf3f3e8);
     } else if (next == ASTER_SETUP_ERROR) {
         char text[256];
         const char *reason = status.state.error == -28 ? "存储空间不足"
@@ -151,18 +156,15 @@ static void rebuild(int next)
         snprintf(text, sizeof(text), "%s\n\n错误 %d\n已下载文件会保留。", reason,
                  status.state.error);
         lv_label_set_text(message, text);
-        button("重新连接", 2, w, h);
+        button("重新连接", 2, action, m.body_font);
     } else {
-        lv_label_set_text(message, h < 400
-                                       ? "请保持供电，勿移除卡。\n可离开手机页面。"
-                                       : "请保持供电，请勿移除存储卡。\n此过程可离开手机页面。");
-        bar = lv_bar_create(root);
-        lv_obj_set_size(bar, w - 48, 12);
-        lv_obj_set_pos(bar, 24, h / 2);
+        lv_label_set_text(message, "请保持供电和存储卡连接。此过程可离开手机页面。");
+        bar = lv_bar_create(body);
+        lv_obj_set_size(bar, m.content_w, aster_ui_px(m.scale, 12));
         lv_obj_set_style_bg_color(bar, lv_color_hex(0x33392d), LV_PART_MAIN);
         lv_obj_set_style_bg_color(bar, lv_color_hex(0xd8ff8c), LV_PART_INDICATOR);
-        numbers = label(root, "", 24, h / 2 + 30, w - 48, 20, 0xf3f3e8);
-        detail = label(root, "", 24, h / 2 + 90, w - 48, 16, 0xa0ae92);
+        numbers = label(body, "", 0, 0, m.content_w, m.title_font, 0xf3f3e8);
+        detail = label(body, "", 0, 0, m.content_w, m.body_font, 0xa0ae92);
     }
     aster_ui_lvgl_pointer(0, 0, 0);
     lv_indev_reset(aster_ui_lvgl_indev(), NULL);

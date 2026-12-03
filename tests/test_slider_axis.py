@@ -5,7 +5,9 @@ from test_waveshare import ROOT,run_c
 class SliderAxis(unittest.TestCase):
  def test_vertical_never_reaches_slider_and_horizontal_remains_captured(self):
   source=(ROOT/'systems/zephyr/ui/launcher/flux.c').read_text(encoding='utf-8')
-  guard=source[source.index('struct slider_axis_state'):source.index('static void slider_changed')]
+  shared=(ROOT/'systems/zephyr/ui/ui_slider.h').read_text(encoding='utf-8')
+  guard=shared[shared.index('struct slider_axis_state'):shared.index('static inline void aster_ui_slider_prepare')]
+  guard+=source[source.index('static struct slider_axis_state slider_axes'):source.index('static void slider_changed')]
   run_c(r"""
 #include <assert.h>
 #include <stdlib.h>
@@ -33,6 +35,7 @@ static bool power_feed(int event,int x,int y){
  point=(lv_point_t){x,y};lv_event_t e={event,&power_button_strokes[0],false};power_button_guard(&e);return e.stopped;
 }
 int main(void){
+ for(int i=0;i<2;i++){slider_axes[i].vertical_slop=8;slider_axes[i].horizontal_slop=12;}
  assert(!feed(0,LV_EVENT_PRESSED,100,100));
  assert(feed(0,LV_EVENT_PRESSING,102,97));
  assert(feed(0,LV_EVENT_PRESSING,112,75)); /* horizontal jitter during scroll */

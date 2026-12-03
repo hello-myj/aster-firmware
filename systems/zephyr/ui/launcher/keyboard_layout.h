@@ -2,6 +2,8 @@
 #ifndef ASTER_LAUNCHER_KEYBOARD_LAYOUT_H
 #define ASTER_LAUNCHER_KEYBOARD_LAYOUT_H
 
+#include "../ui_layout.h"
+
 typedef struct {
 	int scale;
 	int x, y, width, height;
@@ -9,15 +11,14 @@ typedef struct {
 
 static inline int aster_launcher_keyboard_px(int scale, int value)
 {
-	return (value * scale + 50) / 100;
+	return aster_ui_px(scale, value);
 }
 
 /* Geometry in the caller's content coordinates, with padding on every edge. */
 static inline aster_launcher_keyboard_layout_t
 aster_launcher_keyboard_geometry(int width, int height)
 {
-	int shorter = width < height ? width : height;
-	int scale = shorter <= 360 ? 100 : shorter >= 720 ? 200 : shorter * 100 / 360;
+	int scale = aster_ui_scale(width, height);
 	int margin = aster_launcher_keyboard_px(scale, 4);
 	if (width <= 2 * margin || height <= 2 * margin)
 		return (aster_launcher_keyboard_layout_t){.scale = scale};

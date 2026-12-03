@@ -16,6 +16,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include "launcher.h"
+#include "ui_controls.h"
+#include "ui_slider.h"
 #include "ui_lvgl.h"
 #include "ui_font.h"
 #include "flux_font.h"
@@ -115,8 +117,6 @@ static const known_t known[] = {
     {"aster.apitest", "DEVICE", 0x9ddde9, 3},
 };
 static const char *const group_names[] = {"全部", "媒体", "玩乐", "探索"};
-static const char *const group_codes[] = {"FULL SPECTRUM", "SOUND & LIGHT", "PLAY FREQUENCY",
-                                          "NEW POSSIBILITIES"};
 static const uint32_t group_colors[] = {ACCENT, 0xaaadff, 0xffa891, 0x89eac6};
 /* Launcher state, not a DMA buffer. PSRAM so it does not sit in internal DRAM
  * for the whole time the desktop is up. */
@@ -129,6 +129,9 @@ static int catalog_warmed;
  * fills the screen instead of letterboxing a shrunken bitmap. Glyphs stay
  * square; only the spacing follows the two edges. */
 static int view_w = 320, view_h = 480;
+static aster_ui_launcher_home_t home_layout;
+static aster_ui_rect_t ribbon_touch, launch_touch;
+static int launch_distance;
 /* Ribbon art is baked in the 360x140 design. The fused rotator only accepts
  * that size; a scaled bake falls through to an LVGL alloc that halts. */
 static int design_px;
@@ -308,19 +311,15 @@ static lv_obj_t *text(lv_obj_t *parent, const char *value, int x, int y, int w, 
     return o;
 }
 
-static void set_label_text(lv_obj_t *o, const char *value, bool uniform_caption)
+static void set_label_text(lv_obj_t *o, const char *value, bool caption)
 {
     if (o && strcmp(lv_label_get_text(o), value)) {
         uintptr_t spec = (uintptr_t)lv_obj_get_user_data(o);
-        int size = spec >> 24, zoom = (spec >> 12) & 4095, width = spec & 4095;
+        int size = spec >> 24, zoom = (spec >> 12) & 4095;
         unsigned px = aster_flux_font_pixels(size, zoom, value);
-        /* Captions keep the same ppem for Latin and CJK package metadata. */
-        if (uniform_caption && px < 14)
+        if (caption && px < 14)
             px = 14;
         const lv_font_t *native = aster_flux_font((unsigned)as((int)px), value);
-        lv_obj_set_width(o, ax(width));
-        lv_obj_set_style_transform_scale_x(o, 256, 0);
-        lv_obj_set_style_transform_scale_y(o, 256, 0);
         lv_obj_set_style_text_font(o, native ? native : aster_ui_font(size), 0);
         if (!native)
             aster_ui_font_warm(size, value);
@@ -331,11 +330,6 @@ static void set_label_text(lv_obj_t *o, const char *value, bool uniform_caption)
 static void set_text(lv_obj_t *o, const char *value)
 {
     set_label_text(o, value, false);
-}
-
-static void set_caption_text(lv_obj_t *o, const char *value)
-{
-    set_label_text(o, value, true);
 }
 
 static lv_obj_t *icon(lv_obj_t *parent, int number, int x, int y, int size, uint32_t color)
@@ -365,23 +359,6 @@ static void clicked(lv_event_t *e)
 {
     action = (int)(intptr_t)lv_event_get_user_data(e);
     aster_service_logf(3, "flux: action %d", action);
-}
-
-#define FLUX_MIN_TAP_PX 44
-
-static lv_obj_t *button(lv_obj_t *parent, const char *label, int x, int y, int w, int h,
-                        uint32_t color, int act)
-{
-    lv_obj_t *o = box(parent, x, y, w, h, color, 12);
-    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_opa(o, LV_OPA_80, LV_STATE_PRESSED);
-    lv_obj_add_event_cb(o, clicked, LV_EVENT_CLICKED, (void *)(intptr_t)act);
-    if (label) {
-        lv_obj_t *l = text(o, label, 0, 0, w, FG, 16, 256);
-        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(l);
-    }
-    return o;
 }
 
 static void notify(const char *value)
@@ -836,22 +813,15 @@ static void caption(void)
     entry_t *e = current();
     char buf[64];
     const char *desc = e ? e->description : "这个频段还没有安装应用。";
-    /* Package metadata and system entries share font, scaling and line metrics. */
-    set_caption_text(description, desc);
+    set_label_text(description, desc, true);
+    lv_obj_set_height(description,
+                      lv_font_get_line_height(lv_obj_get_style_text_font(description, 0)));
     snprintf(buf, sizeof(buf), "%02d / %02d", count ? selected[group] + 1 : 0, count);
     set_text(position, buf);
     snprintf(buf, sizeof(buf), "拉开%s", e ? e->name : "应用");
-    set_caption_text(pull_label, buf);
-    /* One-line captions fit the gap above the handle even on 240x320.
-  * AUTO height would wrap long package text over the launch controls. */
-    lv_obj_set_height(description,
-                      lv_font_get_line_height(lv_obj_get_style_text_font(description, 0)));
+    set_label_text(pull_label, buf, true);
     lv_obj_set_height(pull_label,
                       lv_font_get_line_height(lv_obj_get_style_text_font(pull_label, 0)));
-    /* Both native UI and APP captions center using their actual line height.
-  * The label stays between the handle and arrow as the viewport changes. */
-    lv_obj_set_style_text_align(pull_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(pull_label);
     set_text(filter_label, group_names[group]);
 }
 
@@ -899,6 +869,8 @@ static void redraw(void)
     if (!stage || page != HOME)
         return;
     int center = nearest(phase), wanted[RIBBONS], n = 0;
+    const int fit = MIN(fit256(), home_layout.stage.h * 256 / 140);
+    const int stage_center = MIN(home_layout.stage.h / 2, 126 * fit / 256);
     for (int rel = -2; rel <= 2 && count; rel++) {
         int idx = ids[wrap(center + rel, count)];
         bool duplicate = false;
@@ -932,7 +904,7 @@ static void redraw(void)
         lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
         int shift = idx == selected[group] ? pull : 0;
         int zoom = MAX(174, 256 - a * 41 / 1000);
-        int f = fit256();
+        int f = MAX(1, fit);
         int centered_x = (view_w - 320 * f / 256) / 2;
         /* The selected ribbon settles on the native pixel grid: its already
    * antialiased glyphs and icons must not get a second resampling pass.
@@ -940,24 +912,27 @@ static void redraw(void)
         lv_image_set_rotation(o, wrap(CLAMP(d * 60 / 1000, -120, 120), 3600));
         if (f == 256) {
             lv_obj_set_pos(o, centered_x - 20 + a * 9 / 1000 + shift,
-                           126 + d * FLUX_RIBBON_PITCH / 1000 - 70);
+                           stage_center + d * FLUX_RIBBON_PITCH / 1000 - 70);
             lv_image_set_pivot(o, 180, 70);
             lv_image_set_scale(o, zoom);
         } else {
             int design_x = -20 + a * 9 / 1000 + shift;
-            int design_y = 126 + d * FLUX_RIBBON_PITCH / 1000 - 70;
+            int offset_y = d * FLUX_RIBBON_PITCH / 1000;
             int sc = zoom * f / 256;
             if (sc < 1)
                 sc = 1;
             lv_obj_set_pos(o, centered_x + design_x * f / 256 - 180 + 180 * f / 256,
-                           design_y * f / 256 - 70 + 70 * f / 256);
+                           stage_center + offset_y * f / 256 - 70);
             lv_image_set_pivot(o, 180, 70);
             lv_image_set_scale(o, (uint32_t)sc);
         }
         lv_obj_set_style_image_opa(o, MAX(46, 255 - a * 97 / 1000), 0);
     }
     ribbon_order(index);
-    lv_obj_set_x(handle, ax(3 + MIN(230, pull)));
+    const int inset = MAX(2, as(3));
+    const int knob_extra = home_layout.compact ? 0 : as(16);
+    const int travel = MAX(0, home_layout.launch.w - home_layout.launch.h - knob_extra);
+    lv_obj_set_x(handle, inset + MIN(travel, ax(pull)));
     last_draw = aster_os_uptime_ms();
     aster_ui_lvgl_request_frame();
 }
@@ -1003,57 +978,7 @@ static void release_scroll(uint64_t now)
                        target_phase - from_phase, scroll_duration);
 }
 
-/* Decide the stroke before LVGL's slider class sees PRESSING/RELEASED.
- * A vertical stroke must never briefly change the value (which would also
- * disable LVGL's vertical scroll chain). Taps retain normal track selection. */
-struct slider_axis_state {
-    lv_point_t origin, last;
-    uint8_t axis, horizontal_samples;
-    int peak;
-};
 static struct slider_axis_state slider_axes[2];
-
-static void slider_axis_guard(lv_event_t *event)
-{
-    lv_indev_t *indev = lv_indev_active();
-    if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER)
-        return;
-    struct slider_axis_state *state = lv_event_get_user_data(event);
-    lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_PRESSED) {
-        lv_indev_get_point(indev, &state->origin);
-        state->last = state->origin;
-        state->axis = state->horizontal_samples = 0;
-        state->peak = 0;
-        return;
-    }
-    if (code != LV_EVENT_PRESSING && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST)
-        return;
-    lv_point_t point;
-    lv_indev_get_point(indev, &point);
-    int dx = abs(point.x - state->origin.x), dy = abs(point.y - state->origin.y);
-    state->peak = MAX(state->peak, MAX(dx, dy));
-    if (!state->axis) {
-        if (code == LV_EVENT_PRESS_LOST)
-            state->axis = 2;
-        else if (dy >= MAX(8, as(6)) && dy >= dx)
-            state->axis = 2;
-        else if (dx >= MAX(12, as(9)) && dx >= 2 * dy) {
-            /* Timer repeats at one coordinate do not confirm a horizontal stroke. */
-            if (point.x != state->last.x)
-                state->horizontal_samples++;
-            if (state->horizontal_samples >= 2 || code == LV_EVENT_RELEASED)
-                state->axis = 1;
-        } else
-            state->horizontal_samples = 0;
-        /* A moved but undecided release is a canceled drag, never a track tap. */
-        if (code == LV_EVENT_RELEASED && !state->axis && state->peak >= MAX(8, as(6)))
-            state->axis = 2;
-    }
-    state->last = point;
-    if (state->axis == 2 || (code == LV_EVENT_PRESSING && !state->axis))
-        lv_event_stop_processing(event);
-}
 
 /* Large power controls must not turn a scrolling stroke into a click,
  * including at a scroll boundary where LVGL cannot move the container. */
@@ -1106,7 +1031,7 @@ static void slider_changed(lv_event_t *e)
     lv_obj_t *l = lv_obj_get_user_data(lv_event_get_target(e));
     char value[16];
     snprintf(value, sizeof(value), "%d%%", v);
-    set_text(l, value);
+    aster_ui_update_label(l, value, aster_ui_metrics(view_w, view_h).body_font);
     if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
         save();
         if (kind == 1)
@@ -1116,68 +1041,103 @@ static void slider_changed(lv_event_t *e)
     }
 }
 
-static void slider_card(int y, const char *name, const char *hint, uint32_t color, int value,
-                        int kind)
+static int slider_card(int x, int y, const aster_ui_metrics_t *m, const char *name,
+                       uint32_t color, int value, int kind)
 {
-    lv_obj_t *card = box(body, 17, y, 286, 111, 0x191f18, 17);
-    text(card, name, 15, 10, 60, color, 20, 280);
+    const int line = lv_font_get_line_height(aster_ui_font(m->body_font));
+    const int height = 2 * m->gap + line + m->tap;
+    lv_obj_t *card = aster_ui_container(body, (aster_ui_rect_t){x, y, m->content_w, height});
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x191f18), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, m->gap * 2, 0);
+    aster_ui_control_label(card, name, m->content_w - 2 * m->gap, m->body_font, color);
+    lv_obj_set_pos(lv_obj_get_child(card, 0), m->gap, m->gap);
     char buf[16];
     snprintf(buf, sizeof(buf), "%d%%", value);
-    lv_obj_t *out = text(card, buf, 205, 16, 65, DIM, 16, 220);
-    lv_obj_t *s = lv_slider_create(card);
-    int track_h = MAX(1, ay(8));
-    lv_obj_set_pos(s, ax(15), ay(55));
-    lv_obj_set_size(s, ax(250), track_h);
-    /* A generous hit target stays usable; axis arbitration lets vertical
-  * strokes scroll the page even when they begin on the track or knob. */
-    lv_obj_set_ext_click_area(s, MAX(0, (44 - track_h + 1) / 2));
-    lv_obj_add_flag(s, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
-    lv_obj_remove_flag(s, LV_OBJ_FLAG_ADV_HITTEST);
-    lv_obj_add_event_cb(s, slider_axis_guard, LV_EVENT_ALL | LV_EVENT_PREPROCESS,
-                        &slider_axes[kind]);
-    lv_slider_set_range(s, kind == 0 ? 25 : 0, 100);
-    lv_slider_set_value(s, value, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s, lv_color_hex(0x394330), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s, lv_color_hex(color), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s, lv_color_hex(color), LV_PART_KNOB);
-    lv_obj_set_style_pad_all(s, as(5), LV_PART_KNOB);
-    lv_obj_set_user_data(s, out);
-    lv_obj_add_event_cb(s, slider_changed, LV_EVENT_PRESSED, (void *)(intptr_t)kind);
-    lv_obj_add_event_cb(s, slider_changed, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)kind);
-    lv_obj_add_event_cb(s, slider_changed, LV_EVENT_RELEASED, (void *)(intptr_t)kind);
-    text(card, hint, 15, 82, 250, DIM, 16, 160);
+    const int value_w = aster_ui_px(m->scale, 50);
+    lv_obj_t *out = aster_ui_control_label(card, buf, value_w, m->body_font, DIM);
+    lv_obj_set_pos(out, m->content_w - m->gap - value_w, m->gap);
+    lv_obj_set_style_text_align(out, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_t *slider = lv_slider_create(card);
+    const int track_h = aster_ui_px(m->scale, 10);
+    const int inset = m->gap + (m->tap - track_h + 1) / 2;
+    aster_ui_place(slider, (aster_ui_rect_t){inset, m->gap + line + (m->tap - track_h) / 2,
+                                           m->content_w - 2 * inset, track_h});
+    aster_ui_slider_prepare(slider, &slider_axes[kind], m, track_h);
+    lv_slider_set_range(slider, kind == 0 ? 25 : 0, 100);
+    lv_slider_set_value(slider, value, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(0x394330), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(color), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(color), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(slider, aster_ui_px(m->scale, 5), LV_PART_KNOB);
+    lv_obj_set_user_data(slider, out);
+    lv_obj_add_event_cb(slider, slider_changed, LV_EVENT_PRESSED, (void *)(intptr_t)kind);
+    lv_obj_add_event_cb(slider, slider_changed, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)kind);
+    lv_obj_add_event_cb(slider, slider_changed, LV_EVENT_RELEASED, (void *)(intptr_t)kind);
+    return height + m->gap;
+}
+
+static lv_obj_t *launcher_icon_button(lv_obj_t *parent, aster_ui_rect_t rect,
+                                     const aster_ui_metrics_t *m, int art, int act)
+{
+    lv_obj_t *node = aster_ui_action_button(parent, rect, m, NULL, 0x252d22, 0x394330,
+                                           FG, clicked, (void *)(intptr_t)act);
+    lv_obj_t *mark = icon(node, art, 0, 0, 18, ACCENT);
+    lv_obj_center(mark);
+    return node;
+}
+
+static void home_arrow(aster_ui_rect_t target, const aster_ui_metrics_t *m, int art, int action)
+{
+    lv_obj_t *button = aster_ui_action_button(body, target, m, NULL, BG, 0x252d22,
+                                             FG, clicked, (void *)(intptr_t)action);
+    lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_center(icon(button, art, 0, 0, 13, 0x819b64));
 }
 
 static void build_home(void)
 {
-    bool lckfb = (view_w < 320);
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    const int line = lv_font_get_line_height(aster_ui_font(m.body_font));
+    const int status_h = aster_ui_launcher_status_height(view_w, view_h);
+    home_layout = aster_ui_launcher_home(view_w, view_h, status_h, line);
+    ribbon_touch = home_layout.stage;
+    ribbon_touch.y += status_h;
+    launch_touch = home_layout.launch;
+    launch_touch.y += status_h;
+    launch_distance = MAX(36, home_layout.launch.w * 320 / view_w / 3);
+    const int margin = home_layout.caption.x;
+    const int tap = home_layout.launch.h;
+    const int filter_w = MAX(tap, ax(53));
     text(body, "流光", 16, 0, 110, FG, 20, 320);
-    const int filter_w = lckfb ? 68 : 53;
-    const int filter_h = lckfb ? 36 : 25;
-    lv_obj_t *filter = button(body, NULL, lckfb ? 236 : 250, lckfb ? 0 : 8,
-                              filter_w, filter_h, 0x22261f, ACT_FILTERS);
-    const int short_edge = MIN(ax(filter_w), ay(filter_h));
-    lv_obj_set_ext_click_area(filter, MAX(0, (FLUX_MIN_TAP_PX - short_edge + 1) / 2));
-    lv_obj_set_style_border_width(filter, 1, 0);
-    lv_obj_set_style_border_color(filter, lv_color_hex(0x394330), 0);
-    filter_label =
-        text(filter, group_names[group], 9, 5, lckfb ? 56 : 32, DIM, 16, lckfb ? 288 : 160);
-    if (lckfb) {
-        lv_obj_set_style_text_align(filter_label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(filter_label);
-    }
-    lv_obj_t *subtitle = text(body, "SCROLL THE MOMENT", 17, 38, 190, 0x91a184, 16, 128);
-    position = text(body, "", lckfb ? 211 : 250, 38, lckfb ? 92 : 55, 0x91a184, 16, 128);
-    stage = box(body, 0, 53, 320, 280, BG, 0);
-    /* Native fonts do not shrink continuously with design coordinates.
-  * Reserve both labels' actual line heights on every panel, including
-  * square resolutions below the 480px reference height. */
-    int subtitle_h = lv_font_get_line_height(lv_obj_get_style_text_font(subtitle, 0));
-    int position_h = lv_font_get_line_height(lv_obj_get_style_text_font(position, 0));
-    int stage_top = MAX(ay(53), ay(38) + MAX(subtitle_h, position_h) + as(6));
-    lv_obj_set_y(stage, stage_top);
-    lv_obj_set_height(stage, MAX(1, ay(333) - stage_top));
+    lv_obj_t *filter = aster_ui_action_button(body,
+        (aster_ui_rect_t){view_w - margin - filter_w, 0, filter_w, tap},
+        &m, NULL, BG, BG, DIM, clicked, (void *)(intptr_t)ACT_FILTERS);
+    const int pill_h = MAX(24, as(25));
+    lv_obj_t *pill = aster_ui_container(filter, (aster_ui_rect_t){0, 0, filter_w, pill_h});
+    lv_obj_set_style_bg_color(pill, lv_color_hex(0x22261f), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(pill, pill_h / 2, 0);
+    lv_obj_set_style_border_width(pill, 1, 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(0x394330), 0);
+    lv_obj_remove_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(pill, LV_ALIGN_TOP_LEFT, 0, (tap - pill_h) / 4);
+    filter_label = text(pill, group_names[group], 0, 0, 53, DIM, 16, 200);
+    lv_obj_set_width(filter_label, filter_w);
+    lv_obj_set_style_text_align(filter_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(filter_label);
+
+    position = text(body, "", 0, 0, 55, 0x91a184, 16, 128);
     lv_obj_set_style_text_align(position, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(position, view_w - margin - ax(55), home_layout.stage.y - MAX(15, as(17)));
+    if (!home_layout.compact) {
+        lv_obj_t *subtitle = text(body, "上下拨动浏览", 17, 0, 190, 0x91a184, 16, 144);
+        lv_obj_set_y(subtitle, home_layout.stage.y - MAX(15, as(17)));
+    }
+
+    stage = aster_ui_container(body, home_layout.stage);
+    lv_obj_remove_flag(stage, LV_OBJ_FLAG_CLICKABLE);
     text(stage, "FLUX", 18, 3, 130, 0x24202c, 20, 600);
     for (int k = 0; k < RIBBONS; k++) {
         ribbons[k].entry = -1;
@@ -1186,157 +1146,166 @@ static void build_home(void)
         lv_obj_set_style_radius(ribbons[k].obj, 0, 0);
         lv_image_set_antialias(ribbons[k].obj, true);
     }
-    lv_obj_t *rail = box(body, 4, 164, 4, 13, ACCENT, 2);
-    lv_obj_move_foreground(rail);
-    box(body, 312, 173, 4, 4, ACCENT, 2);
-    description = text(body, "", 17, 335, 215, 0xa0ac91, 16, 160);
-    icon(body, ICON_MOVE, 243, 337, 11, 0x91a184);
-    text(body, "上下拨动", 257, 337, 59, 0x91a184, 16, 128);
-    lv_obj_t *track = box(body, 17, 364, 286, 43, 0x24291d, 24);
+    const int dot = MAX(3, as(4));
+    const int rail_y = home_layout.stage.y + home_layout.stage.h / 2;
+    lv_obj_set_pos(box(body, 4, 0, 4, 13, ACCENT, 2), dot, rail_y - ay(7));
+    lv_obj_set_pos(box(body, 312, 0, 4, 4, ACCENT, 2), view_w - 3 * dot, rail_y);
+    description = text(body, "", 0, 0, 286, 0xa0ac91, 16, 160);
+    lv_obj_set_width(description, home_layout.caption.w);
+    lv_obj_set_pos(description, home_layout.caption.x, home_layout.caption.y);
+
+    lv_obj_t *track = aster_ui_container(body, home_layout.launch);
+    lv_obj_set_style_bg_color(track, lv_color_hex(0x24291d), 0);
+    lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(track, tap / 2, 0);
     lv_obj_set_style_border_width(track, 1, 0);
     lv_obj_set_style_border_color(track, lv_color_hex(0x4b5934), 0);
-    box(track, 52, 21, 190, 1, 0x485335, 0);
-    pull_label = text(track, "", 65, 13, 178, 0xa9bb8b, 16, 180);
-    handle = box(track, 3, 3, 40, 35, ACCENT, 20);
-    icon(handle, ICON_RIGHT, 11, 9, 18, 0x334121);
-    icon(track, ICON_ARROW, 261, 13, 15, DIM);
-    lv_obj_t *prev = button(body, NULL, 16, 410, 29, 26, BG, ACT_PREV);
-    icon(prev, ICON_LEFT, 8, 6, 13, 0x819b64);
-    lv_obj_t *next = button(body, NULL, 275, 410, 29, 26, BG, ACT_NEXT);
-    icon(next, ICON_RIGHT, 8, 6, 13, 0x819b64);
-    text(body, "SDK APP / ORIGINAL ICON", 66, 419, 200, 0x8b9c7a, 16, 112);
+    const int inset = MAX(2, as(3));
+    const int knob_h = tap - 2 * inset, knob_w = knob_h + (home_layout.compact ? 0 : as(16));
+    const int right_space = home_layout.compact ? m.gap : 3 * m.gap;
+    int label_w = home_layout.launch.w - knob_w - right_space - m.gap;
+    if (!home_layout.compact) {
+        lv_obj_t *line = aster_ui_container(track,
+            (aster_ui_rect_t){knob_w + m.gap, tap / 2, label_w, MAX(1, as(1))});
+        lv_obj_set_style_bg_color(line, lv_color_hex(0x485335), 0);
+        lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+        lv_obj_align(icon(track, ICON_ARROW, 0, 0, 15, DIM), LV_ALIGN_RIGHT_MID, -m.gap, 0);
+    }
+    pull_label = text(track, "", 0, 0, 178, 0xa9bb8b, 16, 180);
+    lv_obj_set_width(pull_label, label_w);
+    lv_obj_set_style_text_align(pull_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(pull_label, LV_ALIGN_RIGHT_MID, -right_space, 0);
+    handle = aster_ui_container(track, (aster_ui_rect_t){inset, inset, knob_w, knob_h});
+    lv_obj_set_style_bg_color(handle, lv_color_hex(ACCENT), 0);
+    lv_obj_set_style_bg_opa(handle, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(handle, knob_h / 2, 0);
+    lv_obj_center(icon(handle, ICON_RIGHT, 0, 0, 18, 0x334121));
+    home_arrow(home_layout.previous, &m, ICON_LEFT, ACT_PREV);
+    home_arrow(home_layout.next, &m, ICON_RIGHT, ACT_NEXT);
     caption();
     redraw();
 }
 
+static lv_obj_t *page_list(const char *title, const aster_ui_metrics_t *m)
+{
+    const int x = (view_w - m->content_w) / 2;
+    const int y = m->tap + m->gap;
+    aster_ui_page_title(body, (aster_ui_rect_t){x, 0, m->content_w, m->tap}, m, title, FG);
+    return aster_ui_scroll_column(body, (aster_ui_rect_t){x, y, m->content_w,
+                                          view_h - aster_ui_launcher_status_height(view_w, view_h) - y - m->gap}, m->gap);
+}
+
 static void build_filters(void)
 {
-    text(body, "TUNE YOUR FLOW", 17, 15, 280, DIM, 16, 128);
-    text(body, "选择一段流光", 17, 37, 286, FG, 20, 280);
-    text(body, "只改变浏览范围，不改变安装内容。", 17, 73, 286, DIM, 16, 160);
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    lv_obj_t *list = page_list("浏览范围", &m);
     for (int g = 0; g < 4; g++) {
         int n = 0;
         for (int j = 0; j < entry_n; j++)
             if (!g || entries[j].group == g)
                 n++;
-        lv_obj_t *b = button(body, NULL, 17, 110 + g * 74, 286, 65, group_colors[g], ACT_GROUP + g);
-        /* Grow into the slot without overlapping the next category. */
-        lv_obj_set_height(b, MAX(ay(65), MIN(FLUX_MIN_TAP_PX, ay(73))));
-        lv_obj_set_style_radius(b, 3, 0);
-        text(b, group_codes[g], 15, 8, 245, 0x253223, 16, 128);
-        text(b, group_names[g], 15, 29, 90, 0x253223, 20, 256);
-        char count_text[32];
-        snprintf(count_text, sizeof(count_text), "%d 个入口", n);
-        text(b, count_text, 98, 35, 138, 0x46533d, 16, 160);
-        if (g == group)
-            box(b, 257, 27, 7, 7, 0x253223, 4);
-        else
-            icon(b, ICON_ARROW, 253, 24, 18, 0x253223);
+        char title[64];
+        snprintf(title, sizeof(title), "%s%s  ·  %d", g == group ? "• " : "", group_names[g], n);
+        aster_ui_action_button(list, (aster_ui_rect_t){0, 0, m.content_w, m.tap}, &m, title,
+                              group_colors[g], 0xa7b58b, 0x253223, clicked,
+                              (void *)(intptr_t)(ACT_GROUP + g));
     }
-    text(body, "安装后自动加入光带，未知应用归入探索。", 17, 415, 286, 0x91a184, 16, 144);
 }
 
 static void build_mixer(void)
 {
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    const int x = (view_w - m.content_w) / 2;
+    const int line = lv_font_get_line_height(aster_ui_font(m.body_font));
     lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
-    text(body, "DEVICE MIXER", 17, 15, 280, DIM, 16, 128);
-    text(body, "调到你的节奏。", 17, 36, 286, FG, 20, 280);
-    bool bt = aster_bluetooth_settings_available();
-    const char *names[] = {"Wi-Fi", "蓝牙", "静谧"};
-    int acts[] = {ACT_WIFI, ACT_BT, ACT_QUIET};
-    int art[] = {ICON_WIFI, ICON_BT, ICON_MOON};
-    for (int i = 0, column = 0; i < 3; i++) {
+    aster_ui_page_title(body, (aster_ui_rect_t){x, 0, m.content_w - m.tap - m.gap, m.tap},
+                        &m, "设备控制", FG);
+    launcher_icon_button(body, (aster_ui_rect_t){x + m.content_w - m.tap, 0, m.tap, m.tap},
+                          &m, ICON_SETTINGS, ACT_SYSTEM);
+    enum { WIFI_CARD, BT_CARD, QUIET_CARD };
+    const bool available[] = {
 #if defined(__ZEPHYR__) && !defined(CONFIG_ASTER_WIFI)
-        if (acts[i] == ACT_WIFI)
-            continue;
+        false,
+#else
+        true,
 #endif
-        if (i == 1 && !bt)
+        aster_bluetooth_settings_available(), true,
+    };
+    const char *labels[] = {"Wi-Fi", "蓝牙", "静谧"};
+    const char *statuses[] = {"读取状态", "设备连接", quiet ? "已开启" : "已关闭"};
+    const int acts[] = {ACT_WIFI, ACT_BT, ACT_QUIET};
+    const int marks[] = {ICON_WIFI, ICON_BT, ICON_MOON};
+    int columns = 1 + available[WIFI_CARD] + available[BT_CARD];
+    const int cell = (m.content_w - (columns - 1) * m.gap) / columns;
+    const int mark_h = MAX(16, as(20));
+    const int row_height = MAX(m.tap, mark_h + 2 * line + 3 * m.gap);
+    int y = m.tap + m.gap, start = x;
+    for (int i = WIFI_CARD; i <= QUIET_CARD; i++) {
+        if (!available[i])
             continue;
-        int columns = bt ? 3 : 2, width = bt ? 90 : 139;
-        uint32_t color = (i == 2 && quiet) ? ACCENT : 0x252d22;
-        lv_obj_t *b =
-            button(body, NULL, 17 + column++ * (286 / columns + 3), 89, width, 68, color, acts[i]);
-        icon(b, art[i], 12, 8, 19, color == ACCENT ? 0x394b20 : DIM);
-        text(b, names[i], 12, 30, 70, color == ACCENT ? 0x394b20 : FG, 16, 180);
-        lv_obj_t *status = text(b,
-                                i == 0   ? "读取状态"
-                                : i == 1 ? "设备连接"
-                                : quiet  ? "已开启"
-                                         : "已关闭",
-                                12, 49, 74, DIM, 16, 128);
-        if (i == 0)
-            wifi_state = status;
+        uint32_t bg = i == QUIET_CARD && quiet ? ACCENT : 0x252d22;
+        uint32_t fg = bg == ACCENT ? 0x394b20 : FG;
+        lv_obj_t *card = aster_ui_action_button(body, (aster_ui_rect_t){start, y, cell, row_height},
+                               &m, NULL, bg, 0x394330, fg, clicked, (void *)(intptr_t)acts[i]);
+        lv_obj_t *mark = icon(card, marks[i], 0, 0, 20, bg == ACCENT ? fg : DIM);
+        lv_obj_set_pos(mark, m.gap, m.gap);
+        lv_obj_t *label = aster_ui_control_label(card, labels[i], cell - 2 * m.gap, m.body_font, fg);
+        lv_obj_set_pos(label, m.gap, mark_h + 2 * m.gap);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_t *state = aster_ui_control_label(card, statuses[i], cell - 2 * m.gap,
+                                               m.body_font, bg == ACCENT ? 0x394b20 : DIM);
+        lv_label_set_long_mode(state, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(state, m.gap, mark_h + 2 * m.gap + line);
+        if (i == WIFI_CARD)
+            wifi_state = state;
+        start += cell + m.gap;
     }
-    slider_card(172, "光", "屏幕亮度", ACCENT, brightness, 0);
-    int volume = volume_pending >= 0 ? volume_pending : aster_device_audio_get_volume();
-    slider_card(297, "声", "输出音量", 0xffb8a5, MAX(0, volume), 1);
+    y += row_height + m.gap;
+    y += slider_card(x, y, &m, "屏幕亮度", ACCENT, brightness, 0);
+    const int volume = volume_pending >= 0 ? volume_pending : aster_device_audio_get_volume();
+    y += slider_card(x, y, &m, "输出音量", 0xffb8a5, MAX(0, volume), 1);
     aster_power_caps_t power = {0};
     (void)aster_power_caps(&power);
     if (power.battery) {
-        icon(body, ICON_BATTERY, 17, 420, 15, DIM);
-        power_label = text(body, "正在读取电池状态", 38, 422, 220, DIM, 16, 160);
+        power_label = aster_ui_control_label(body, "正在读取电池状态", m.content_w, m.body_font, DIM);
+        lv_obj_set_pos(power_label, x, y);
+        y += line + m.gap;
     }
-    int y = 465;
-    int power_height = MAX(76, (56 * 480 + view_h - 1) / view_h),
-        power_gap = MAX(24, (18 * 480 + view_h - 1) / view_h);
-    if (power.modes & ASTER_POWER_SCREEN_OFF) {
-        char title[64];
-        snprintf(title, sizeof(title), "自动熄屏   %s", screen_timeout_names[timeout_index]);
-        /* Keep at least 56 physical pixels of height and 18 of separation on
-   * compact portrait panels too, rather than shrinking every touch target. */
-        int height = MAX(76, (56 * 480 + view_h - 1) / view_h);
-        int gap = MAX(24, (18 * 480 + view_h - 1) / view_h);
-        timeout_button = button(body, title, 17, y, 286, height, 0x252d22, ACT_TIMEOUT);
-        y += height + gap;
-        lv_obj_t *off_button =
-            button(body, "立即熄屏", 17, y, 286, height, 0x191f18, ACT_SCREEN_OFF);
-        y += height + gap;
-        lv_obj_set_style_border_width(off_button, MAX(1, as(1)), 0);
-        lv_obj_set_style_border_color(off_button, lv_color_hex(0x394330), 0);
-        lv_obj_add_flag(timeout_button, LV_OBJ_FLAG_PRESS_LOCK);
-        lv_obj_add_flag(off_button, LV_OBJ_FLAG_PRESS_LOCK);
-        lv_obj_add_event_cb(timeout_button, power_button_guard, LV_EVENT_ALL | LV_EVENT_PREPROCESS,
-                            &power_button_strokes[0]);
-        lv_obj_add_event_cb(off_button, power_button_guard, LV_EVENT_ALL | LV_EVENT_PREPROCESS,
-                            &power_button_strokes[1]);
-        text(body,
-             (power.screen_wake & (ASTER_WAKE_TOUCH | ASTER_WAKE_KEY)) ==
-                     (ASTER_WAKE_TOUCH | ASTER_WAKE_KEY)
-                 ? "轻触屏幕或按设备按键唤醒"
-             : power.screen_wake & ASTER_WAKE_TOUCH ? "轻触屏幕唤醒"
-                                                    : "按设备按键唤醒",
-             17, y, 286, DIM, 16, 160);
-        y += 40;
-    }
-    const uint32_t modes[] = {ASTER_POWER_LIGHT_SLEEP, ASTER_POWER_RESTART, ASTER_POWER_SHUTDOWN,
-                              ASTER_POWER_USB_STORAGE};
-    const int actions[] = {ACT_SLEEP, ACT_RESTART, ACT_SHUTDOWN, ACT_USB_STORAGE};
-    const char *titles[] = {"浅休眠", "重新启动", "关机", "USB 读卡器"};
-    for (unsigned i = 0; i < ARRAY_SIZE(modes); i++)
-        if (power.modes & modes[i]) {
-            lv_obj_t *control =
-                button(body, titles[i], 17, y, 286, power_height, 0x252d22, actions[i]);
-            y += power_height + power_gap;
-            lv_obj_add_flag(control, LV_OBJ_FLAG_PRESS_LOCK);
-            lv_obj_add_event_cb(control, power_button_guard, LV_EVENT_ALL | LV_EVENT_PREPROCESS,
-                                &power_button_strokes[i + 2]);
+    const uint32_t modes[] = {ASTER_POWER_SCREEN_OFF, ASTER_POWER_SCREEN_OFF, ASTER_POWER_LIGHT_SLEEP,
+                             ASTER_POWER_RESTART, ASTER_POWER_SHUTDOWN, ASTER_POWER_USB_STORAGE};
+    const int actions[] = {ACT_TIMEOUT, ACT_SCREEN_OFF, ACT_SLEEP, ACT_RESTART, ACT_SHUTDOWN, ACT_USB_STORAGE};
+    char timeout[64];
+    snprintf(timeout, sizeof(timeout), "自动熄屏   %s", screen_timeout_names[timeout_index]);
+    const char *titles[] = {timeout, "立即熄屏", "浅休眠", "重新启动", "关机", "USB 读卡器"};
+    for (unsigned i = 0; i < ARRAY_SIZE(modes); i++) {
+        if (!(power.modes & modes[i]))
+            continue;
+        lv_obj_t *control = aster_ui_action_button(body, (aster_ui_rect_t){x, y, m.content_w, m.tap},
+                       &m, titles[i], 0x252d22, 0x394330, FG, clicked, (void *)(intptr_t)actions[i]);
+        y += m.tap + m.gap;
+        if (actions[i] == ACT_TIMEOUT)
+            timeout_button = control;
+        lv_obj_add_flag(control, LV_OBJ_FLAG_PRESS_LOCK);
+        lv_obj_add_event_cb(control, power_button_guard, LV_EVENT_ALL | LV_EVENT_PREPROCESS,
+                            &power_button_strokes[i]);
+        if (actions[i] == ACT_SCREEN_OFF) {
+            const uint32_t touch_and_key = ASTER_WAKE_TOUCH | ASTER_WAKE_KEY;
+            const char *hint = (power.screen_wake & touch_and_key) == touch_and_key ? "轻触屏幕或按设备按键唤醒"
+                : power.screen_wake & ASTER_WAKE_TOUCH ? "轻触屏幕唤醒" : "按设备按键唤醒";
+            lv_obj_t *message = aster_ui_control_label(body, hint, m.content_w, m.body_font, DIM);
+            lv_obj_set_pos(message, x, y);
+            y += lv_font_get_line_height(aster_ui_font(m.body_font)) * 2 + m.gap;
         }
-    if (!power.modes)
-        text(body, "暂无可配置的电源选项", 17, y, 286, DIM, 16, 160);
-    lv_obj_t *settings = button(body, NULL, 273, 413, 30, 27, 0x252d22, ACT_SYSTEM);
-    icon(settings, ICON_SETTINGS, 6, 4, 18, ACCENT);
+    }
 }
 
 static void build_files(void)
 {
-    text(body, "LOCAL STORAGE", 17, 15, 280, DIM, 16, 128);
-    text(body, "文件", 17, 38, 286, FG, 20, 320);
-    text(body, aster_service_storage_mounted() ? "SD 卡 /SD:" : "SD 卡未挂载", 17, 85, 286, DIM, 16,
-         256);
-    lv_obj_t *list = box(body, 17, 125, 286, 295, 0x191d1a, 12);
-    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    lv_obj_t *list = page_list("文件", &m);
+    aster_ui_control_label(list, aster_service_storage_mounted() ? "SD 卡 /SD:" : "SD 卡未挂载",
+                            m.content_w, m.body_font, DIM);
     aster_os_dir_t d;
     aster_os_dir_init(&d);
     int row = 0;
@@ -1344,32 +1313,32 @@ static void build_files(void)
         aster_os_entry_t ent;
         while (row < 24 && !aster_os_dir_read(&d, &ent) && ent.name[0]) {
             char line[sizeof(ent.name) + 16];
-            snprintf(line, sizeof(line), "%s  %s", ent.type == ASTER_OS_DIRECTORY ? "+" : "·",
-                     ent.name);
-            text(list, line, 12, 12 + row++ * 32, 262, FG, 16, 220);
+            snprintf(line, sizeof(line), "%s  %s", ent.type == ASTER_OS_DIRECTORY ? "+" : "·", ent.name);
+            lv_obj_t *name = aster_ui_control_label(list, line, m.content_w, m.body_font, FG);
+            lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+            row++;
         }
         aster_os_dir_close(&d);
     }
     if (!row)
-        text(list, "没有可读取的文件。", 12, 18, 262, DIM, 16, 220);
+        aster_ui_control_label(list, "没有可读取的文件。", m.content_w, m.body_font, DIM);
 }
 
 static void build_system(void)
 {
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    lv_obj_t *list = page_list("设备与运行状态", &m);
     aster_system_info_t profile = {0};
     (void)aster_service_system_info(&profile);
-    text(body, "SYSTEM / ASTER", 17, 15, 280, DIM, 16, 128);
-    text(body, "设备与运行状态", 17, 38, 286, FG, 20, 280);
     char info[480];
-    snprintf(
-        info, sizeof(info),
+    snprintf(info, sizeof(info),
         "%s\n\n显示   %u × %u\nABI     %u.%u.%u\n应用   %d 个已安装\nSD       %s\n运行   %llu 秒\n\n启动与错误日志通过 USB shell 查看。",
         profile.board, (unsigned)aster_ui_lvgl_width(), (unsigned)aster_ui_lvgl_height(),
         (unsigned)(profile.abi_version >> 16), (unsigned)((profile.abi_version >> 8) & 255),
         (unsigned)(profile.abi_version & 255), aster_service_app_count(),
         aster_service_storage_mounted() ? "已挂载" : "未挂载",
         (unsigned long long)(aster_os_uptime_ms() / 1000));
-    text(body, info, 17, 100, 286, FG, 16, 256);
+    aster_ui_control_label(list, info, m.content_w, m.body_font, FG);
 }
 
 static void show_page(int next)
@@ -1393,7 +1362,10 @@ static void show_page(int next)
     stage = description = position = pull_label = handle = filter_label = wifi_state = clock_value =
         clock_date = power_label = timeout_button = NULL;
     page = next;
-    body = box(root, 0, 40, 320, 440, next == HOME ? BG : 0x181b18, 0);
+    const int status_h = aster_ui_launcher_status_height(view_w, view_h);
+    body = box(root, 0, 0, 320, 480, next == HOME ? BG : 0x181b18, 0);
+    lv_obj_set_y(body, status_h);
+    lv_obj_set_height(body, view_h - status_h);
     lv_obj_t *brand = lv_obj_get_child(root, 0);
     /* Top bar is independent of page destruction. */
     lv_obj_t *name = lv_obj_get_child(brand, 0), *mark = lv_obj_get_child(brand, 1);
@@ -1420,9 +1392,12 @@ static void show_page(int next)
     else if (next == SYSTEM)
         build_system();
     else {
-        text(body, "A MOMENT / CLOCK", 17, 15, 286, DIM, 16, 128);
-        clock_value = text(body, "--:--", 47, 130, 256, FG, 20, 640);
-        clock_date = text(body, "", 47, 230, 256, DIM, 16, 256);
+        const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+        lv_obj_t *list = page_list("时钟", &m);
+        clock_value = aster_ui_control_label(list, "--:--", m.content_w, MIN(48, m.title_font * 2), FG);
+        clock_date = aster_ui_control_label(list, "", m.content_w, m.body_font, DIM);
+        lv_obj_set_style_text_align(clock_value, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_align(clock_date, LV_TEXT_ALIGN_CENTER, 0);
     }
     clock_sec = UINT64_MAX;
     lv_obj_invalidate(root);
@@ -1458,12 +1433,14 @@ static void removal(void)
     modal = box(root, 0, 0, 320, 480, 0x000000, 0);
     lv_obj_set_style_bg_opa(modal, LV_OPA_70, 0);
     lv_obj_add_flag(modal, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *card = box(modal, 17, 113, 286, 252, 0x242a20, 17);
-    text(card, "卸载应用", 16, 18, 254, ACCENT, 20, 256);
-    text(card, remove_name, 16, 62, 254, FG, 20, 256);
-    text(card, "应用和目录数据将删除。\n此操作无法撤销。", 16, 108, 254, DIM, 16, 230);
-    button(card, "取消", 16, 190, 118, 43, 0x343e2b, ACT_CANCEL);
-    button(card, "卸载", 151, 190, 118, 43, 0x5d3933, ACT_UNINSTALL);
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    lv_obj_t *card = aster_ui_confirm_card(modal, view_w, view_h, "卸载应用", remove_name,
+        "应用和目录数据将删除。此操作无法撤销。", 0x242a20, FG, DIM, ACCENT);
+    lv_obj_update_layout(card);
+    aster_ui_action_button(card, aster_ui_confirm_action(card, &m, false), &m, "取消",
+                          0x343e2b, 0x526140, FG, clicked, (void *)(intptr_t)ACT_CANCEL);
+    aster_ui_action_button(card, aster_ui_confirm_action(card, &m, true), &m, "卸载",
+                          0x5d3933, 0x714840, FG, clicked, (void *)(intptr_t)ACT_UNINSTALL);
     aster_service_logf(3, "flux: uninstall prompt %s", remove_id);
 }
 
@@ -1527,10 +1504,11 @@ static void touch(const aster_touch_evt_t *raw)
                  !aster_bluetooth_settings_is_open();
     if (e->action == ASTER_TOUCH_DOWN) {
         memset(&drag, 0, sizeof(drag));
-        if (owned && ((e->y >= 93 && e->y < 373) || (e->y >= 404 && e->y <= 447))) {
+        const bool on_launch = aster_ui_contains(launch_touch, raw->x, raw->y);
+        if (owned && (on_launch || aster_ui_contains(ribbon_touch, raw->x, raw->y))) {
             aster_ui_lvgl_pointer(raw->x, raw->y, false);
             drag.down = true;
-            drag.handle = e->y >= 404;
+            drag.handle = on_launch;
             drag.x = e->x;
             drag.y = e->y;
             drag.hit = drag.handle ? -1 : ribbon_hit(raw->x, raw->y);
@@ -1549,8 +1527,9 @@ static void touch(const aster_touch_evt_t *raw)
         /* Consume every mixer input edge before the next sample overwrites the
    * platform pointer snapshot. Otherwise a fast/batched stroke can lose its
    * real DOWN position and appear to LVGL as a track tap on release. */
-        if (page == MIXER)
-            lv_indev_read(aster_ui_lvgl_indev());
+        lv_indev_t *indev = aster_ui_lvgl_indev();
+        if (indev)
+            lv_indev_read(indev);
         return;
     }
     int dx = (int)e->x - drag.x, dy = (int)e->y - drag.y;
@@ -1582,7 +1561,7 @@ static void touch(const aster_touch_evt_t *raw)
         if (!drag.blocked) {
             if (drag.axis == 2) {
                 release_scroll(aster_os_uptime_ms());
-            } else if (drag.handle && drag.axis == 1 && dx > 95 && abs(dy) < 24) {
+            } else if (drag.handle && drag.axis == 1 && dx > launch_distance && abs(dy) < 24) {
                 launching = true;
                 animation_ms = aster_os_uptime_ms();
                 from_pull = pull;
@@ -1681,10 +1660,11 @@ static void tick_clock(void)
     else
         snprintf(value, sizeof(value), "--:--");
     set_text(bar_time, value);
-    set_text(clock_value, value);
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    aster_ui_update_label(clock_value, value, MIN(48, m.title_font * 2));
     snprintf(value, sizeof(value), "%04d-%02u-%02u%s", (int)t.year, (unsigned)t.month,
              (unsigned)t.day, (t.flags & ASTER_TIME_FLAG_SYNCED) ? "" : " · 默认时间");
-    set_text(clock_date, value);
+    aster_ui_update_label(clock_date, value, m.body_font);
     aster_power_battery_t battery;
     if (!aster_power_battery(&battery)) {
         char short_text[24], long_text[80];
@@ -1704,16 +1684,17 @@ static void tick_clock(void)
         }
         battery_graphic_update(&battery);
         set_text(battery_label, short_text);
-        set_text(power_label, long_text);
+        aster_ui_update_label(power_label, long_text, aster_ui_metrics(view_w, view_h).body_font);
     } else {
         battery_graphic_update(NULL);
         set_text(battery_label, "");
-        set_text(power_label, "设备未提供电池状态");
+        aster_ui_update_label(power_label, "设备未提供电池状态",
+                              aster_ui_metrics(view_w, view_h).body_font);
     }
     if (wifi_state) {
         aster_wifi_status_t s = {0};
         int err = aster_device_wifi_status(&s);
-        set_text(wifi_state, err || !s.ip[0] ? "未连接" : "已连接");
+        aster_ui_update_label(wifi_state, err || !s.ip[0] ? "未连接" : "已连接", aster_ui_metrics(view_w, view_h).body_font);
     }
 }
 
@@ -1797,32 +1778,30 @@ void aster_launcher_show(void)
     launching = false;
     memset(&drag, 0, sizeof(drag));
     root = box(aster_ui_lvgl_screen(), 0, 0, 320, 480, BG, 0);
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    const int status_h = aster_ui_launcher_status_height(view_w, view_h);
     lv_obj_t *bar = box(root, 0, 0, 320, 40, BG, 0);
-    bool lckfb = (view_w < 320);
-    lv_obj_t *brand_name =
-        text(bar, "aster", lckfb ? 36 : 32, lckfb ? 0 : 11, 105, 0xd4e6b2, 16, lckfb ? 288 : 192);
-    lv_obj_t *brand_mark = icon(bar, ICON_ASTER, 15, lckfb ? 0 : 13, lckfb ? 18 : 12, 0xd4e6b2);
-    if (lckfb) {
-        lv_obj_align(brand_name, LV_ALIGN_LEFT_MID, ax(36), 0);
-        lv_obj_align(brand_mark, LV_ALIGN_LEFT_MID, ax(15), 0);
-    }
-    /* A shared 40px-high group keeps the number and graphic centered together.
-  * Right-aligned numbers retain a two-design-pixel gap for 1/2/3 digits. */
+    lv_obj_set_height(bar, status_h);
+    lv_obj_t *brand_name = text(bar, "aster", 36, 0, 105, 0xd4e6b2, 16, 256);
+    lv_obj_t *brand_mark = icon(bar, ICON_ASTER, 15, 0, 18, 0xd4e6b2);
+    lv_obj_align(brand_name, LV_ALIGN_LEFT_MID, ax(36), 0);
+    lv_obj_align(brand_mark, LV_ALIGN_LEFT_MID, ax(15), 0);
     lv_obj_t *battery_group = box(bar, 269, 0, 49, 40, BG, 0);
+    lv_obj_set_height(battery_group, status_h);
     battery_label = text(battery_group, "", 0, 0, 27, DIM, 16, 144);
     lv_obj_set_style_text_align(battery_label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(battery_label, LV_ALIGN_LEFT_MID, 0, 0);
     battery_graphic_create(battery_group);
-    bar_time = text(bar, "--:--", 205, lckfb ? 0 : 14, 60, DIM, 16, lckfb ? 288 : 160);
-    if (lckfb) {
-        lv_obj_align(bar_time, LV_ALIGN_LEFT_MID, ax(205), 0);
-    }
-    /* A root child is not clipped to the height of the visual bar. */
-    back_button = button(root, NULL, 0, 0, 95, 40, BG, ACT_BACK);
-    lv_obj_set_size(back_button, MAX(ax(95), FLUX_MIN_TAP_PX), MAX(ay(40), FLUX_MIN_TAP_PX));
-    icon(back_button, ICON_LEFT, 19, 12, 14, FG);
-    text(back_button, "收回", 39, 11, 40, FG, 16, 256);
-    lv_obj_set_style_bg_opa(back_button, LV_OPA_TRANSP, 0);
+    bar_time = text(bar, "--:--", 205, 0, 60, DIM, 16, 256);
+    lv_obj_align(bar_time, LV_ALIGN_LEFT_MID, ax(205), 0);
+    const int back_width = MAX(ax(95), m.tap * 2);
+    back_button = aster_ui_action_button(root, (aster_ui_rect_t){0, 0, back_width, status_h},
+                            &m, NULL, BG, 0x252d22, FG, clicked, (void *)(intptr_t)ACT_BACK);
+    lv_obj_t *back_mark = icon(back_button, ICON_LEFT, 0, 0, 16, FG);
+    lv_obj_align(back_mark, LV_ALIGN_LEFT_MID, m.margin, 0);
+    lv_obj_t *back_label = aster_ui_control_label(back_button, "收回", back_width - m.tap,
+                                                  m.body_font, FG);
+    lv_obj_align(back_label, LV_ALIGN_LEFT_MID, m.tap - m.gap, 0);
     body = NULL;
     show_page(HOME);
     tick_clock();
@@ -1840,7 +1819,7 @@ void aster_launcher_show(void)
         sound_pending = S_CLOSE;
         sound_return = false;
     }
-    aster_service_logf(3, "FLUX Rev.04: 320x480, %d entries (%d installed)", entry_n,
+    aster_service_logf(3, "FLUX Rev.04: %dx%d, %d entries (%d installed)", view_w, view_h, entry_n,
                        aster_service_app_count());
 }
 
@@ -2040,7 +2019,8 @@ void aster_launcher_pump_idle(void)
         char title[64];
         snprintf(title, sizeof(title), "自动熄屏   %s", screen_timeout_names[timeout_index]);
         if (timeout_button)
-            set_text(lv_obj_get_child(timeout_button, 0), title);
+            aster_ui_update_label(lv_obj_get_child(timeout_button, 0), title,
+                                  aster_ui_metrics(view_w, view_h).body_font);
     } else if (a == ACT_SCREEN_OFF) {
         aster_power_caps_t caps = {0};
         (void)aster_power_caps(&caps);

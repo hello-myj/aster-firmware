@@ -78,6 +78,7 @@ void check_launcher_keyboard(void)
 }
 
 #ifdef ASTER_KEYBOARD_STANDALONE
+#include "ui_controls.h"
 #include "ui_font.h"
 #include "aster_mem.h"
 #include <stdio.h>
@@ -117,14 +118,45 @@ void aster_ui_font_warm(uint8_t px, const char *text)
     (void)text;
 }
 
+static void check_dialog_targets(lv_display_t *display)
+{
+    const int sizes[][2] = {{240, 320}, {320, 240}, {460, 460}, {480, 480},
+                            {1024, 768}, {768, 1024}};
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        const int w = sizes[i][0], h = sizes[i][1];
+        lv_display_set_resolution(display, w, h);
+        const aster_ui_metrics_t metrics = aster_ui_metrics(w, h);
+        lv_obj_t *card = aster_ui_confirm_card(lv_screen_active(), w, h, "返回主页？", "当前应用",
+            "结束当前应用并返回主页。取消可继续使用。", 0x243044, 0xf1f4f8, 0x96a3b5, 0x7db2ff);
+        lv_obj_update_layout(card);
+        const aster_ui_rect_t left = aster_ui_confirm_action(card, &metrics, false);
+        const aster_ui_rect_t right = aster_ui_confirm_action(card, &metrics, true);
+        lv_obj_t *cancel = aster_ui_action_button(card, left, &metrics, "取消",
+                                                  0x243044, 0x33485f, 0xf1f4f8, NULL, NULL);
+        lv_obj_t *yes = aster_ui_action_button(card, right, &metrics, "返回主页",
+                                               0x243044, 0x33485f, 0xf1f4f8, NULL, NULL);
+        lv_obj_update_layout(card);
+        lv_area_t a, b;
+        lv_obj_get_coords(cancel, &a);
+        lv_obj_get_coords(yes, &b);
+        const lv_point_t edge = {a.x2, a.y2}, gap = {a.x2 + 1, a.y2};
+        assert(a.x1 >= 0 && b.x2 < w && a.y1 >= 0 && b.y2 < h);
+        assert(a.y2 - a.y1 + 1 == metrics.tap && b.y2 - b.y1 + 1 == metrics.tap);
+        assert(lv_obj_hit_test(cancel, &edge) && !lv_obj_hit_test(yes, &edge));
+        assert(!lv_obj_hit_test(cancel, &gap) && !lv_obj_hit_test(yes, &gap));
+        lv_obj_delete(card);
+    }
+}
+
 int main(void)
 {
     lv_init();
     lv_display_t *display = lv_display_create(480, 480);
     assert(display);
     check_launcher_keyboard();
+    check_dialog_targets(display);
     lv_display_delete(display);
-    puts("PASS launcher keyboard interaction and lifecycle");
+    puts("PASS launcher keyboard lifecycle and responsive LVGL dialog touch targets");
     return 0;
 }
 #endif

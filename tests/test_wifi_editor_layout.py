@@ -22,7 +22,7 @@ static void check_layout(int width, int height)
     assert(aster_launcher_keyboard_px(k.scale, field_bottom) < k.y);
     if (g.show_submit) {
         assert(g.submit_y >= aster_launcher_keyboard_px(k.scale, 208));
-        assert(g.submit_y + aster_launcher_keyboard_px(k.scale, 36) < k.y);
+        assert(g.submit_y + aster_launcher_keyboard_px(k.scale, 40) < k.y);
     }
 }
 

@@ -74,6 +74,8 @@ APP 名称、介绍与图标来自安装包元数据和资源。桌面的动态 
 
 `systems/zephyr/ui/launcher/keyboard.h` 提供 Zephyr 和 ESP-IDF 共用的软键盘。页面按内容区尺寸创建组件，并用 `aster_launcher_keyboard_show` 绑定当前文本框。组件处理键入、删除和键盘模式切换。「完成」收起键盘并发送 `LV_EVENT_READY`，页面可据此恢复布局。文本框销毁时，组件自动解除绑定。Wi-Fi 和热点配置使用同一组件。
 
+桌面和系统页面的公共尺寸、触区与 LVGL 组件见 [Launcher 自适应界面](launcher-responsive-ui.md)。
+
 ## 原生字号与字形缓存生命周期
 
 SD 资源提供源字体全覆盖的 12/14/16/18/20/24/28/32/40/48px 字库；固件与 SDK 度量由同一 `faces.json` 生成。请求字号选最近原生字库，字形不做运行时像素缩放。桌面固定文字和动态 APP 名称均通过该加载器，APP 不需向固件添加字符。

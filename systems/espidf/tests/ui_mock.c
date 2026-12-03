@@ -8,24 +8,39 @@
 #include "ui_lvgl.h"
 #include "launcher.h"
 #include "qpanel.h"
+#include "ui_layout.h"
+#include "aster_device.h"
+#include "aster_services.h"
+#include "aster_kv.h"
 #include "wifi_service.h"
+#include "wifi_settings.h"
+#include <aster/event.h>
 #include <aster/time.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
-static uint16_t pixels[480 * 480], snapshot[480 * 480];
+#include "../../shared/port/files.inc"
+static uint16_t pixels[1024 * 1024], snapshot[1024 * 1024];
+static uint32_t panel_w = 480, panel_h = 480;
+
+static size_t panel_bytes(void)
+{
+    return (size_t)panel_w * panel_h * sizeof(pixels[0]);
+}
 static uint32_t x, y;
 static bool contact;
-static int volume = 70;
+static bool scan_complete;
+static bool wifi_connected;
+static int audio_volume = 70;
 
 static int present(const uint8_t *source, uint32_t left, uint32_t top, uint32_t width,
                    uint32_t height, uint32_t pitch)
 {
-    if (left + width > 480 || top + height > 480 || pitch < width)
+    if (left + width > panel_w || top + height > panel_h || pitch < width)
         return -1;
     for (unsigned row = 0; row < height; row++)
-        memcpy(pixels + (top + row) * 480 + left, source + row * pitch * 2, width * 2);
+        memcpy(pixels + (top + row) * panel_w + left, source + row * pitch * 2, width * 2);
     return 0;
 }
 
@@ -68,8 +83,8 @@ static int save(const char *directory, const char *name)
     FILE *file = fopen(path, "wb");
     if (!file)
         return 1;
-    fprintf(file, "P6\n480 480\n255\n");
-    for (unsigned i = 0; i < 480 * 480; i++) {
+    fprintf(file, "P6\n%u %u\n255\n", panel_w, panel_h);
+    for (unsigned i = 0; i < panel_w * panel_h; i++) {
         uint16_t p = pixels[i];
         uint8_t rgb[] = {(uint8_t)(((p >> 11) & 31) * 255 / 31),
                          (uint8_t)(((p >> 5) & 63) * 255 / 63), (uint8_t)((p & 31) * 255 / 31)};
@@ -78,19 +93,110 @@ static int save(const char *directory, const char *name)
     return fclose(file) != 0;
 }
 
+static lv_obj_t *find_label(lv_obj_t *node, const char *text)
+{
+    if (lv_obj_has_class(node, &lv_label_class) && !strcmp(lv_label_get_text(node), text))
+        return node;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(node); i++) {
+        lv_obj_t *label = find_label(lv_obj_get_child(node, i), text);
+        if (label)
+            return label;
+    }
+    return NULL;
+}
+
+extern bool aster_idf_touch_event(aster_event_t *event);
+extern bool aster_idf_ui_test_touch(aster_event_t *event);
+
+static bool app_touch_at(uint32_t px, uint32_t py, bool down)
+{
+    x = px;
+    y = py;
+    contact = down;
+    aster_event_t event;
+    const bool consumed = aster_idf_touch_event(&event) && aster_idf_ui_test_touch(&event);
+    pause_ms(35);
+    if (aster_qpanel_is_open())
+        aster_ui_lvgl_pump();
+    return consumed;
+}
+
+static bool swipe_up_to_exit(void)
+{
+    return !app_touch_at(2, panel_h - 2, true) &&
+           app_touch_at(2, panel_h - 42, true) &&
+           aster_qpanel_exit_is_open();
+}
+
+static bool check_exit_swipe(void)
+{
+    if (!swipe_up_to_exit() || !app_touch_at(2, panel_h - 42, false) ||
+        !aster_qpanel_exit_is_open() || aster_qpanel_take_exit_confirmed())
+        return false;
+
+    /* A new tap can cancel, even at the same point where the swipe ended. */
+    if (!app_touch_at(2, panel_h - 42, true) || !app_touch_at(2, panel_h - 42, false) ||
+        aster_qpanel_exit_is_open() || !swipe_up_to_exit())
+        return false;
+
+    lv_obj_t *label = find_label(aster_ui_lvgl_screen(), "返回主页");
+    if (!label)
+        return false;
+    lv_area_t button;
+    lv_obj_get_coords(lv_obj_get_parent(label), &button);
+    const uint32_t bx = (button.x1 + button.x2) / 2, by = (button.y1 + button.y2) / 2;
+    if (!app_touch_at(bx, by, true) || !app_touch_at(bx, by, false) ||
+        !aster_qpanel_exit_is_open() || aster_qpanel_take_exit_confirmed())
+        return false;
+    return app_touch_at(bx, by, true) && app_touch_at(bx, by, false) &&
+           aster_qpanel_take_exit_confirmed();
+}
+
+static bool panel_address_fits(void)
+{
+    const char *address = "IP  192.168.123.254";
+    lv_obj_t *screen = aster_ui_lvgl_screen();
+    lv_obj_t *ip = find_label(screen, address);
+    lv_obj_t *settings = find_label(screen, "设置");
+    if (!ip || !settings)
+        return false;
+    lv_obj_t *status = lv_obj_get_child(lv_obj_get_parent(ip), lv_obj_get_index(ip) - 1);
+    lv_area_t text_area, button_area, status_area;
+    lv_obj_get_coords(ip, &text_area);
+    lv_obj_get_coords(status, &status_area);
+    lv_obj_get_coords(lv_obj_get_parent(settings), &button_area);
+    const lv_font_t *font = lv_obj_get_style_text_font(ip, 0);
+    lv_point_t text_size;
+    lv_text_get_size(&text_size, address, font, lv_obj_get_style_text_letter_space(ip, 0),
+                     0, lv_obj_get_content_width(ip), LV_TEXT_FLAG_EXPAND);
+    return text_size.x <= lv_obj_get_content_width(ip) && text_area.y1 > button_area.y2 &&
+           text_area.y1 > status_area.y2 && text_size.y <= lv_obj_get_content_height(ip);
+}
+
 /* Radio and codec are absent in this host test. Only native UI logic runs. */
 int aster_idf_wifi_snapshot(aster_wifi_info_t *out)
 {
-    *out =
-        (aster_wifi_info_t){.size = sizeof(*out), .version = 1, .state = ASTER_WIFI_STATE_DISABLED};
+    *out = (aster_wifi_info_t){.size = sizeof(*out), .version = 1,
+        .state = wifi_connected ? ASTER_WIFI_STATE_COMPLETED : ASTER_WIFI_STATE_DISABLED,
+        .last_operation = scan_complete ? ASTER_WIFI_OP_SCAN : 0};
+    if (wifi_connected) {
+        strcpy(out->ssid, "QA-long-network-name-0123456789A");
+        strcpy(out->ipv4, "192.168.123.254");
+    }
     return 0;
 }
 
 int aster_idf_wifi_results(aster_wifi_ap_info_t *out, uint32_t max)
 {
-    (void)out;
-    (void)max;
-    return ASTER_ENOENT;
+    if (!scan_complete)
+        return ASTER_ENOENT;
+    const uint32_t count = max < 12 ? max : 12;
+    for (uint32_t i = 0; i < count; ++i) {
+        out[i] = (aster_wifi_ap_info_t){.size = sizeof(out[i]), .version = 1,
+                                      .channel = 6, .rssi = -45 - (int)i * 3};
+        snprintf(out[i].ssid, sizeof(out[i].ssid), "Test Wi-Fi network %02u", i + 1);
+    }
+    return (int)count;
 }
 
 int aster_idf_wifi_saved(char out[33])
@@ -101,9 +207,12 @@ int aster_idf_wifi_saved(char out[33])
 
 int aster_idf_wifi_submit(uint32_t op, const char *ssid, const char *password)
 {
-    (void)op;
     (void)ssid;
     (void)password;
+    if (op == ASTER_WIFI_OP_SCAN) {
+        scan_complete = true;
+        return 0;
+    }
     return ASTER_ESTATE;
 }
 
@@ -123,12 +232,12 @@ void aster_idf_wifi_hotspot_snapshot(char ssid[33], bool *enabled, bool *configu
 
 int aster_plat_audio_get_volume(void)
 {
-    return volume;
+    return audio_volume;
 }
 
 int aster_plat_audio_set_volume(int level)
 {
-    volume = level;
+    audio_volume = level;
     return 0;
 }
 
@@ -149,6 +258,33 @@ void aster_plat_audio_ui_release(void)
 {
 }
 
+const aster_device_ops_t aster_device_backend = {
+    .size = sizeof(aster_device_ops_t), .version = ASTER_DEVICE_API_VERSION, .name = "idf-ui-test",
+    .display_count = aster_plat_display_count,
+    .display_get_info = aster_plat_display_get_info,
+    .display_write_at = aster_plat_display_write_at,
+    .display_write_at_ex = aster_plat_display_write_at_ex,
+    .display_glass_frame = aster_plat_display_glass_frame,
+    .display_flush_drain = aster_plat_display_flush_drain,
+    .display_orientation_set = aster_plat_display_orientation_set,
+    .display_orientation_get = aster_plat_display_orientation_get,
+    .backlight_set = aster_plat_backlight_set,
+    .input_poll = aster_plat_input_poll,
+    .input_keys_poll = aster_plat_input_keys_poll,
+    .audio_get_volume = aster_plat_audio_get_volume,
+    .audio_set_volume = aster_plat_audio_set_volume,
+    .audio_ui_play = aster_plat_audio_ui_play,
+    .audio_ui_stop = aster_plat_audio_ui_stop,
+    .audio_ui_release = aster_plat_audio_ui_release,
+    .wifi_status = aster_plat_wifi_status,
+    .wifi_scan_start = aster_plat_wifi_scan_start,
+    .wifi_scan_results = aster_plat_wifi_scan_results,
+    .wifi_operation = aster_plat_wifi_operation,
+    .wifi_last_ssid = aster_plat_wifi_last_ssid,
+    .wifi_hotspot_status = aster_plat_wifi_hotspot_status,
+    .wifi_security_class = aster_plat_wifi_security_class,
+};
+
 int aster_time_read(aster_time_info_t *out)
 {
     *out = (aster_time_info_t){.size = sizeof(*out),
@@ -161,9 +297,70 @@ int aster_time_read(aster_time_info_t *out)
     return 0;
 }
 
+static uint64_t host_clock_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + (unsigned)now.tv_nsec / 1000000;
+}
+
+static void *host_alloc(size_t size, unsigned region)
+{
+    (void)region;
+    return malloc(size);
+}
+
+static void host_free(void *memory, unsigned region)
+{
+    (void)region;
+    free(memory);
+}
+
+int fs_statvfs(const char *path, struct fs_statvfs *stat)
+{
+    (void)path;
+    (void)stat;
+    return -ENOTSUP;
+}
+
+static bool host_app_snapshot(int index, aster_service_app_t *out)
+{
+    aster_app_rec_t record;
+    if (!aster_app_mgr_snapshot(index, &record))
+        return false;
+    *out = (aster_service_app_t){.state = record.state, .has_icon = record.has_icon,
+                                .has_aot = record.has_aot};
+    memcpy(out->id, record.id, sizeof(out->id));
+    memcpy(out->name, record.name, sizeof(out->name));
+    memcpy(out->description, record.description, sizeof(out->description));
+    memcpy(out->version, record.version, sizeof(out->version));
+    memcpy(out->category, record.category, sizeof(out->category));
+    return true;
+}
+
+static const aster_os_ops_t ui_os = {
+    .size = sizeof(ui_os), .version = ASTER_OS_API_VERSION, .name = "idf-ui-test",
+    .alloc = host_alloc, .free = host_free, .uptime_ms = host_clock_ms,
+    .sleep_ms = pause_ms, .wall_clock = aster_time_read, ASTER_OS_FILE_BINDINGS,
+};
+
+static const aster_services_ops_t ui_services = {
+    .size = sizeof(ui_services), .version = ASTER_SERVICES_API_VERSION, .name = "idf-ui-test",
+    .app_count = aster_app_mgr_count, .app_snapshot = host_app_snapshot, .app_start = launch,
+    .registry_callback = aster_app_mgr_set_change_cb, .app_code_dir = aster_storage_app_code_dir,
+    .storage_mounted = aster_storage_mounted, .kv_get = aster_kv_get, .kv_set = aster_kv_set,
+    .kv_delete = aster_kv_delete,
+};
+
 int main(int argc, char **argv)
 {
-    if (argc != 3 || aster_storage_init() || aster_app_mgr_init() < 0)
+    if (argc == 5) {
+        panel_w = (uint32_t)atoi(argv[3]);
+        panel_h = (uint32_t)atoi(argv[4]);
+    }
+    if ((argc != 3 && argc != 5) || panel_w < 240 || panel_w > 1024 ||
+        panel_h < 240 || panel_h > 1024 || aster_os_bind(&ui_os) || aster_services_bind(&ui_services) ||
+        aster_storage_init() || aster_app_mgr_init() < 0)
         return 2;
     for (unsigned i = 0; i < 9; i++) {
         char path[64];
@@ -171,7 +368,7 @@ int main(int argc, char **argv)
         if (aster_app_mgr_install(path))
             return 10;
     }
-    const aster_idf_io_t io = {.width = 480, .height = 480, .present = present, .touch = touch};
+    const aster_idf_io_t io = {.width = panel_w, .height = panel_h, .present = present, .touch = touch};
     aster_idf_set_io(&io);
     aster_idf_set_capture(capture);
     if (aster_idf_ui_init(launch))
@@ -198,7 +395,7 @@ int main(int argc, char **argv)
     aster_launcher_art_stats(&bakes, &hits, &cached);
     if (!hits || !cached)
         return 11;
-    memcpy(snapshot, pixels, sizeof(pixels));
+    memcpy(snapshot, pixels, panel_bytes());
     x = 20;
     y = 5;
     contact = true;
@@ -208,19 +405,28 @@ int main(int argc, char **argv)
     contact = false;
     pump(100);
     /* FLUX maps the home pull-down to its full mixer page, not the APP sheet. */
-    if (!memcmp(snapshot, pixels, sizeof(pixels))) {
+    if (!memcmp(snapshot, pixels, panel_bytes())) {
         fputs("host desktop pull-down failed\n", stderr);
         return 5;
     }
     if (save(argv[1], "desktop-panel"))
         return 6;
+    lv_obj_t *wifi_parent = lv_obj_create(aster_ui_lvgl_screen());
+    lv_obj_remove_style_all(wifi_parent);
+    lv_obj_set_size(wifi_parent, panel_w, panel_h);
+    aster_wifi_settings_open(wifi_parent, NULL);
+    pump(250);
+    if (!aster_wifi_settings_is_open() || save(argv[1], "wifi-settings"))
+        return 15;
+    lv_obj_delete(wifi_parent);
     aster_qpanel_force_close();
     aster_idf_ui_before_app();
     aster_launcher_art_stats(&bakes, &hits, &cached);
     if (cached)
         return 12;
-    for (unsigned i = 0; i < 480 * 480; i++)
+    for (unsigned i = 0; i < panel_w * panel_h; i++)
         pixels[i] = 0x001f;
+    wifi_connected = true;
     aster_qpanel_open(ASTER_QPANEL_OVER_APP);
     for (unsigned i = 0; i < 20; i++) {
         aster_qpanel_tick();
@@ -229,13 +435,21 @@ int main(int argc, char **argv)
     }
     if (!aster_idf_app_glass_frozen() || save(argv[1], "app-panel"))
         return 7;
-    memcpy(snapshot, pixels, sizeof(pixels));
-    if (aster_idf_run_wasm(argv[2]) || memcmp(snapshot, pixels, sizeof(pixels)))
+    if (!panel_address_fits()) {
+        fputs("host quick controls clipped or covered the Wi-Fi address\n", stderr);
+        return 16;
+    }
+    memcpy(snapshot, pixels, panel_bytes());
+    if (aster_idf_run_wasm(argv[2]) || memcmp(snapshot, pixels, panel_bytes()))
         return 8;
     aster_qpanel_close(true);
-    for (unsigned i = 0; i < 480 * 480; i++)
+    for (unsigned i = 0; i < panel_w * panel_h; i++)
         if (pixels[i] != 0x001f)
             return 9;
+    if (!check_exit_swipe()) {
+        fputs("host exit dialog did not isolate the swipe from the next tap\n", stderr);
+        return 17;
+    }
     aster_idf_ui_after_app();
     aster_idf_ui_before_app();
     for (unsigned i = 0; i < 5; i++) {
@@ -245,9 +459,10 @@ int main(int argc, char **argv)
     }
     if (save(argv[1], "install-progress"))
         return 13;
-    memcpy(snapshot, pixels, sizeof(pixels));
-    x = 120;
-    y = 400;
+    memcpy(snapshot, pixels, panel_bytes());
+    x = panel_w / 2;
+    const aster_ui_metrics_t metrics = aster_ui_metrics(panel_w, panel_h);
+    y = panel_h - metrics.margin - metrics.tap / 2;
     contact = true;
     aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COPY, 1048576, 4194304,
                                   "/stage/assets/audio/music.mp3");
@@ -258,7 +473,7 @@ int main(int argc, char **argv)
     pause_ms(90);
     aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COPY, 1048576, 4194304,
                                   "/stage/assets/audio/music.mp3");
-    if (!memcmp(snapshot, pixels, sizeof(pixels)) || save(argv[1], "install-details"))
+    if (!memcmp(snapshot, pixels, panel_bytes()) || save(argv[1], "install-details"))
         return 14;
     aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COMMIT, 4194304, 4194304, "aster.opentyrian");
     aster_idf_ui_install_end();

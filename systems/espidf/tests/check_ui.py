@@ -80,6 +80,9 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
     ]
     sources += [
         ROOT / "platform/esp32s3/touch_ui.c",
+        ROOT / "common/port/aster_device.c",
+        ROOT / "common/port/aster_power_device.c",
+        ROOT / "systems/shared/port/deploy_ui.c",
         fixture / "ui_mock.c",
         fixture / "flux_pixels.c",
     ]
@@ -154,25 +157,24 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
                 0,
             )
             (Path(sd) / f"test.ui.{i}.ast").write_bytes(header + manifest + code)
-        subprocess.run(
-            [str(out / "ui-runner"), str(out), str(guest)],
-            check=True,
-            timeout=25,
-            env={**os.environ, "ASTER_TEST_SD_ROOT": sd},
-        )
+        # The IDF panel backend is limited to 480px per axis. Larger targets
+        # are exercised by the shared LVGL controls and setup preview tests.
+        for width, height in ((480, 480), (320, 240), (460, 460)):
+            preview = out / f"ui-{width}x{height}"
+            preview.mkdir(exist_ok=True)
+            subprocess.run(
+                [str(out / "ui-runner"), str(preview), str(guest), str(width), str(height)],
+                check=True,
+                timeout=30,
+                env={**os.environ, "ASTER_TEST_SD_ROOT": sd},
+            )
     try:
         from PIL import Image
     except ImportError:
         print("UI previews saved as PPM (Pillow not installed)")
     else:
-        for name in (
-            "desktop",
-            "desktop-panel",
-            "app-panel",
-            "install-progress",
-            "install-details",
-        ):
-            Image.open(out / (name + ".ppm")).save(out / (name + ".png"))
+        for image in out.glob("ui-*x*/*.ppm"):
+            Image.open(image).save(image.with_suffix(".png"))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@
 #include "launcher/keyboard.h"
 #include "aster_platform.h"
 #include "ui_font.h"
+#include "ui_controls.h"
 #include "font_sd.h"
 #include "ui_lvgl.h"
 #include "ui_wifi.h"
@@ -49,6 +50,7 @@ static struct wifi_editor_layout editor;
 static lv_obj_t *hotspot_switch, *hotspot_name, *hotspot_info;
 static aster_wifi_ap_t aps[ASTER_WIFI_AP_MAX];
 static int ap_count, w, h;
+static aster_ui_metrics_t metrics;
 static uint32_t pending;
 static uint32_t toast_until;
 static bool require_password;
@@ -65,40 +67,31 @@ static void style(lv_obj_t *o, int x, int y, int width, int height, uint32_t col
 	lv_obj_set_style_border_width(o, 0, 0);
 	lv_obj_set_style_pad_all(o, 0, 0);
 	lv_obj_set_style_shadow_width(o, 0, 0);
-	lv_obj_set_style_text_font(o, aster_ui_font(16), 0);
+	lv_obj_set_style_text_font(o, aster_ui_font(metrics.body_font), 0);
 	lv_obj_set_style_text_color(o, lv_color_hex(FG), 0);
 	lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
 }
 
 static lv_obj_t *text(lv_obj_t *parent, const char *s, int x, int y, int width, uint32_t color)
 {
-	lv_obj_t *o = lv_label_create(parent);
+	lv_obj_t *o = aster_ui_control_label(parent, s, width, metrics.body_font, color);
 	lv_obj_set_pos(o, x, y);
-	lv_obj_set_width(o, width);
-	lv_obj_set_style_text_font(o, aster_ui_font(16), 0);
-	lv_obj_set_style_text_color(o, lv_color_hex(color), 0);
-	lv_label_set_text(o, s);
 	return o;
 }
 
 static void set_text(lv_obj_t *o, const char *s)
 {
-	if (o && strcmp(lv_label_get_text(o), s))
+	if (o && strcmp(lv_label_get_text(o), s)) {
+		aster_ui_font_warm(metrics.body_font, s);
 		lv_label_set_text(o, s);
+	}
 }
 
 static lv_obj_t *button(lv_obj_t *parent, const char *s, int x, int y, int width, int height,
                         lv_event_cb_t cb, void *data)
 {
-	lv_obj_t *o = lv_button_create(parent);
-	style(o, x, y, width, height, PANEL);
-	lv_obj_set_style_radius(o, 7, 0);
-	lv_obj_set_style_bg_color(o, lv_color_hex(RULE), LV_STATE_PRESSED);
-	lv_obj_t *l = text(o, s, 0, 0, width, FG);
-	lv_obj_center(l);
-	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_event_cb(o, cb, LV_EVENT_CLICKED, data);
-	return o;
+	return aster_ui_action_button(parent, (aster_ui_rect_t){x, y, width, height},
+	                              &metrics, s, PANEL, RULE, FG, cb, data);
 }
 
 static void notify(const char *s)
@@ -110,9 +103,15 @@ static void notify(const char *s)
 	if (!toast) {
 		toast = lv_obj_create(root);
 		lv_obj_add_flag(toast, LV_OBJ_FLAG_FLOATING);
-		style(toast, 8, h - 64, w - 16, 56, RULE);
-		lv_obj_set_style_radius(toast, 8, 0);
-		text(toast, "", 8, 8, w - 32, FG);
+		const int height = metrics.tap + 2 * metrics.gap;
+		style(toast, (w - metrics.content_w) / 2, h - height - metrics.gap,
+		      metrics.content_w, height, RULE);
+		lv_obj_set_style_radius(toast, metrics.gap, 0);
+		lv_obj_t *label = text(toast, "", metrics.gap, metrics.gap,
+		                       metrics.content_w - 2 * metrics.gap, FG);
+		lv_obj_set_height(label, height - 2 * metrics.gap);
+		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_remove_flag(toast, LV_OBJ_FLAG_CLICKABLE);
 	}
 	set_text(lv_obj_get_child(toast, 0), s);
 	lv_obj_clear_flag(toast, LV_OBJ_FLAG_HIDDEN);
@@ -227,65 +226,56 @@ static void select_cb(lv_event_t *e)
 	show(WIFI_JOIN, aps[i].ssid);
 }
 
-static void line(lv_obj_t *parent, int x, int y, int width)
+static void network_indicator(lv_obj_t *row, int x, bool locked, int8_t rssi)
 {
-	lv_obj_t *o = lv_obj_create(parent);
-	style(o, x, y, width, 1, RULE);
-	lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
-}
-
-static void signal(lv_obj_t *parent, int x, int y, int8_t rssi)
-{
-	int bars = rssi >= -55 ? 3 : rssi >= -72 ? 2 : 1;
-	for (int i = 0; i < 3; i++) {
-		lv_obj_t *o = lv_obj_create(parent);
-		style(o, x + i * 6, y + 14 - (i + 1) * 4, 4, (i + 1) * 4, i < bars ? MUTED : RULE);
-		lv_obj_set_style_radius(o, 1, 0);
-		lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
-	}
-}
-
-static void lock_icon(lv_obj_t *parent, int x, int y)
-{
-	lv_obj_t *o = lv_obj_create(parent);
-	style(o, x + 2, y, 6, 8, BG);
-	lv_obj_set_style_border_width(o, 1, 0);
-	lv_obj_set_style_border_color(o, lv_color_hex(MUTED), 0);
-	lv_obj_set_style_radius(o, 4, 0);
-	lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
-	o = lv_obj_create(parent);
-	style(o, x, y + 5, 10, 8, MUTED);
-	lv_obj_set_style_radius(o, 2, 0);
-	lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    const int scale = metrics.scale;
+    if (locked) {
+        lv_obj_t *shackle = lv_obj_create(row);
+        style(shackle, x + aster_ui_px(scale, 2), metrics.tap / 2 - aster_ui_px(scale, 6),
+              aster_ui_px(scale, 6), aster_ui_px(scale, 8), PANEL);
+        lv_obj_set_style_radius(shackle, aster_ui_px(scale, 4), 0);
+        lv_obj_set_style_border_width(shackle, 1, 0);
+        lv_obj_set_style_border_color(shackle, lv_color_hex(MUTED), 0);
+        lv_obj_remove_flag(shackle, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *lock = lv_obj_create(row);
+        style(lock, x, metrics.tap / 2 - 1, aster_ui_px(scale, 10), aster_ui_px(scale, 8), MUTED);
+        lv_obj_remove_flag(lock, LV_OBJ_FLAG_CLICKABLE);
+        return;
+    }
+    const int bars = rssi >= -55 ? 3 : rssi >= -72 ? 2 : 1;
+    for (int i = 0; i < 3; i++) {
+        const int height = aster_ui_px(scale, (i + 1) * 4);
+        lv_obj_t *bar = lv_obj_create(row);
+        style(bar, x + aster_ui_px(scale, i * 6), metrics.tap / 2 + aster_ui_px(scale, 6) - height,
+              aster_ui_px(scale, 4), height, i < bars ? MUTED : RULE);
+        lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+    }
 }
 
 static void list_rows(void)
 {
-	if (!networks)
-		return;
-	lv_obj_clean(networks);
-	aster_wifi_status_t st = {0};
-	aster_device_wifi_status(&st);
-	for (int i = 0; i < ap_count; i++) {
-		lv_obj_t *row =
-		        button(networks, "", 0, i * 36, w - 8, 36, select_cb, (void *)(intptr_t)i);
-		lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_radius(row, 0, 0);
-		lv_obj_t *name = text(row, aps[i].ssid, 8, 8, w - 64,
-		                      st.state == ASTER_PLAT_WIFI_STATE_COMPLETED &&
-		                                      !strcmp(st.ssid, aps[i].ssid)
-		                              ? ACCENT
-		                              : FG);
-		lv_obj_set_height(name, 21);
-		lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-		if (aster_device_wifi_security_class(aps[i].security) !=
-		    ASTER_PLAT_WIFI_SECURITY_OPEN)
-			lock_icon(row, w - 49, 12);
-		signal(row, w - 32, 10, aps[i].rssi);
-		line(row, 8, 35, w - 24);
-	}
-	if (!ap_count)
-		text(networks, "未发现网络，点击扫描重试", 8, 14, w - 24, MUTED);
+    if (!networks)
+        return;
+    lv_obj_clean(networks);
+    aster_wifi_status_t st = {0};
+    aster_device_wifi_status(&st);
+    const int width = metrics.content_w;
+    for (int i = 0; i < ap_count; i++) {
+        lv_obj_t *row = button(networks, NULL, 0, 0, width, metrics.tap,
+                                select_cb, (void *)(intptr_t)i);
+        const int right = aster_ui_px(metrics.scale, 48);
+        const bool current = st.state == ASTER_PLAT_WIFI_STATE_COMPLETED &&
+                             strcmp(st.ssid, aps[i].ssid) == 0;
+        lv_obj_t *name = text(row, aps[i].ssid, 0, 0, width - 2 * metrics.gap - right,
+                              current ? ACCENT : FG);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, metrics.gap, 0);
+        lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+        if (aster_device_wifi_security_class(aps[i].security) != ASTER_PLAT_WIFI_SECURITY_OPEN)
+            network_indicator(row, width - right, true, 0);
+        network_indicator(row, width - aster_ui_px(metrics.scale, 26), false, aps[i].rssi);
+    }
+    if (!ap_count)
+        text(networks, "未发现网络，点击扫描重试", 0, 0, width, MUTED);
 }
 
 static int editor_px(int value)
@@ -316,7 +306,7 @@ static void editor_keyboard(bool shown)
 	 * keyboard. Closing it restores both fields without changing their text. */
 	lv_obj_set_y(password_label, editor_px(single ? 48 : 116));
 	lv_obj_set_y(password_field, editor_px(single ? 72 : 140));
-	lv_obj_set_y(reveal_button, editor_px(single ? 44 : 112));
+	lv_obj_set_y(reveal_button, editor_px(single ? 72 : 140));
 	editor_visibility(ssid_label, !single || ssid);
 	editor_visibility(ssid_field, !single || ssid);
 	editor_visibility(password_label, !single || !ssid);
@@ -437,13 +427,20 @@ static lv_obj_t *editor_button(const char *s, int x, int y, int width, int heigh
 	return b;
 }
 
-static void header(const char *title, lv_event_cb_t cb)
+static int header(const char *title, lv_event_cb_t cb)
 {
-	lv_obj_t *l = text(root, title, 12, 8, w - 66, FG);
-	lv_obj_set_style_text_font(l, aster_ui_font(20), 0);
-	lv_obj_t *back = button(root, page == WIFI_LIST ? "关闭" : "返回",
-				w - 54, 6, 46, 28, cb, NULL);
-	lv_obj_set_ext_click_area(back, 8);
+    const int x = (w - metrics.content_w) / 2;
+    const int action = aster_ui_px(metrics.scale, 56);
+    const int hotspot = page == WIFI_LIST ? aster_ui_px(metrics.scale, 84) + metrics.gap : 0;
+    aster_ui_page_title(root, (aster_ui_rect_t){x, metrics.gap,
+                        metrics.content_w - action - hotspot - metrics.gap, metrics.tap},
+                        &metrics, title, FG);
+    button(root, page == WIFI_LIST ? "关闭" : "返回", x + metrics.content_w - action,
+           metrics.gap, action, metrics.tap, cb, NULL);
+    if (hotspot)
+        button(root, "个人热点", x + metrics.content_w - action - hotspot, metrics.gap,
+               hotspot - metrics.gap, metrics.tap, hotspot_cb, NULL);
+    return metrics.tap + metrics.gap * 2;
 }
 
 static void reset_view(void)
@@ -472,23 +469,23 @@ static void build_editor(const char *selected)
 	aster_ui_font_warm(size, "网络名称热点连接密码显示隐藏返回保存并开启");
 	aster_ui_font_warm(size, description);
 	int right = editor.form_x + editor.form_w;
-	int action_w = editor_px(54);
+	int action_w = editor_px(62);
 	lv_obj_t *heading = text(root, title, editor.form_x, editor_px(8),
 	                         editor.form_w - action_w - editor_px(8), FG);
 	lv_obj_set_style_text_font(heading, aster_ui_font(title_size), 0);
-	lv_obj_t *back = editor_button("返回", right - action_w, editor_px(6), action_w,
-	                               editor_px(32), page == WIFI_JOIN ? wifi_cb : hotspot_cb);
-	lv_obj_set_ext_click_area(back, editor_px(6));
+	editor_button("返回", right - action_w, editor_px(4), action_w,
+	              metrics.tap, page == WIFI_JOIN ? wifi_cb : hotspot_cb);
 	ssid_label = editor_label(page == HOTSPOT_EDIT ? "热点名称" : "网络名称", 48, MUTED);
 	ssid_field = field(72, selected, 32);
 	password_label = editor_label("连接密码", 116, MUTED);
-	reveal_button = editor_button("显示", right - action_w, editor_px(112), action_w,
-	                              editor_px(26), reveal_cb);
+	reveal_button = editor_button("显示", right - action_w, editor_px(140), action_w,
+	                              editor_px(36), reveal_cb);
 	password_field = field(140, "", page == HOTSPOT_EDIT ? 63 : 64);
+	lv_obj_set_width(password_field, editor.form_w - action_w - metrics.gap);
 	lv_textarea_set_password_mode(password_field, true);
 	hint = editor_label(description, 184, MUTED);
 	submit_button = editor_button(page == WIFI_JOIN ? "连接" : "保存并开启", editor.form_x,
-	                              h - editor_px(48), editor.form_w, editor_px(36), submit_cb);
+	                              h - editor_px(48), editor.form_w, editor_px(40), submit_cb);
 	lv_obj_set_style_bg_color(submit_button, lv_color_hex(ACCENT), 0);
 	lv_obj_set_style_text_color(lv_obj_get_child(submit_button, 0), lv_color_hex(BG), 0);
 	const aster_launcher_keyboard_theme_t keyboard_theme = {PANEL, RULE, FG};
@@ -498,85 +495,97 @@ static void build_editor(const char *selected)
 				    LV_EVENT_READY, NULL);
 }
 
+static void hotspot_row_clicked(lv_event_t *event)
+{
+    (void)event;
+    if (lv_obj_has_state(hotspot_switch, LV_STATE_CHECKED))
+        lv_obj_remove_state(hotspot_switch, LV_STATE_CHECKED);
+    else
+        lv_obj_add_state(hotspot_switch, LV_STATE_CHECKED);
+    lv_obj_send_event(hotspot_switch, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
 static void show(enum page next, const char *ssid)
 {
-	char selected[33] = {0};
-	if (ssid)
-		snprintf(selected, sizeof(selected), "%s", ssid);
-	reset_view();
-	/* Cache lifetime follows the screen owner, not this settings page. */
-	page = next;
-	aster_device_wifi_hotspot_status(&ap_state);
-	if (page == WIFI_LIST) {
-		header("Wi-Fi", close_cb);
-		button(root, "个人热点", 84, 6, 82, 28, hotspot_cb, NULL);
-		lv_obj_t *card = button(root, "", 8, 40, w - 16, 44, details_cb, NULL);
-		connection_name = text(card, "", 8, 1, w - 32, GREEN);
-		lv_obj_set_height(connection_name, 21);
-		lv_label_set_long_mode(connection_name, LV_LABEL_LONG_MODE_DOTS);
-		connection_info = text(card, "", 8, 22, w - 32, MUTED);
-		text(root, "附近网络", 12, 87, 92, MUTED);
-		button(root, "添加", w - 102, 86, 42, 22, manual_cb, NULL);
-		lv_obj_t *b = button(root, "扫描", w - 56, 86, 48, 22, scan_cb, NULL);
-		scan_label = lv_obj_get_child(b, 0);
-		networks = lv_obj_create(root);
-		style(networks, 4, 110, w - 8, h - 114, BG);
-		lv_obj_add_flag(networks, LV_OBJ_FLAG_SCROLLABLE);
-		lv_obj_set_scroll_dir(networks, LV_DIR_VER);
-		list_rows();
-	} else if (page == WIFI_JOIN || page == HOTSPOT_EDIT) {
-		build_editor(selected);
-	} else if (page == HOTSPOT) {
-		header("个人热点", wifi_cb);
-		lv_obj_t *card = lv_obj_create(root);
-		style(card, 8, 44, w - 16, 56, PANEL);
-		lv_obj_set_style_radius(card, 10, 0);
-		text(card, "允许设备连接", 10, 7, w - 88, FG);
-		hotspot_info = text(card, "", 10, 30, w - 88, MUTED);
-		hotspot_switch = lv_switch_create(card);
-		lv_obj_set_pos(hotspot_switch, w - 78, 16);
-		lv_obj_set_size(hotspot_switch, 42, 24);
-		lv_obj_set_style_bg_color(hotspot_switch, lv_color_hex(ACCENT),
-		                          LV_PART_INDICATOR | LV_STATE_CHECKED);
-		if (ap_state.enabled)
-			lv_obj_add_state(hotspot_switch, LV_STATE_CHECKED);
-		lv_obj_add_event_cb(hotspot_switch, hotspot_toggle_cb, LV_EVENT_VALUE_CHANGED,
-		                    NULL);
-		lv_obj_t *name = button(root, "", 8, 116, w - 16, 54, hotspot_edit_cb, NULL);
-		text(name, "热点名称", 10, 3, w - 36, MUTED);
-		hotspot_name = text(name, ap_state.ssid, 10, 28, w - 36, FG);
-		button(root, "修改连接密码", 8, 180, w - 16, 42, hotspot_edit_cb, NULL);
-		text(root, "本机 IP", 18, 236, w - 36, MUTED);
-		text(root, "192.168.4.1", 18, 258, w - 36, FG);
-		text(root, "局域网热点 · 自动分配地址", 12, h - 27, w - 24, MUTED);
-	} else if (page == WIFI_FORGET_CONFIRM) {
-		header("忘记网络", cancel_forget_cb);
-		char saved[33] = {0};
-		aster_device_wifi_last_ssid(saved, sizeof(saved));
-		text(root, saved, 12, 64, w - 24, FG);
-		text(root, "将删除保存的连接密码。\n再次连接时需要重新输入。", 12, 116, w - 24,
-		     MUTED);
-		lv_obj_t *confirm = button(root, "确认忘记", 12, h - 92, w - 24, 36, action_cb,
-		                           (void *)(uintptr_t)ASTER_PLAT_WIFI_OP_FORGET);
-		lv_obj_set_style_text_color(lv_obj_get_child(confirm, 0), lv_color_hex(RED), 0);
-		button(root, "取消", 12, h - 48, w - 24, 36, cancel_forget_cb, NULL);
-	} else {
-		header("网络详情", wifi_cb);
-		aster_wifi_status_t st = {0};
-		aster_device_wifi_status(&st);
-		char saved[33] = {0};
-		aster_device_wifi_last_ssid(saved, sizeof(saved));
-		connection_name = text(root, st.ssid[0] ? st.ssid : saved, 12, 52, w - 24, FG);
-		connection_info = text(root, "", 12, 110, w - 24, MUTED);
-		button(root, st.state == ASTER_PLAT_WIFI_STATE_COMPLETED ? "断开连接" : "重新连接",
-		       12, h - 92, w - 24, 36, action_cb,
-		       (void *)(uintptr_t)(st.state == ASTER_PLAT_WIFI_STATE_COMPLETED
-		                                   ? ASTER_PLAT_WIFI_OP_DISCONNECT
-		                                   : ASTER_PLAT_WIFI_OP_RECONNECT));
-		lv_obj_t *b = button(root, "忘记此网络", 12, h - 48, w - 24, 36, forget_cb, NULL);
-		lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_hex(RED), 0);
-	}
-	aster_wifi_settings_tick();
+    char selected[33] = {0};
+    if (ssid)
+        snprintf(selected, sizeof(selected), "%s", ssid);
+    reset_view();
+    page = next;
+    aster_device_wifi_hotspot_status(&ap_state);
+    const int width = metrics.content_w;
+    const int x = (w - width) / 2, gap = metrics.gap, tap = metrics.tap;
+    const int line = lv_font_get_line_height(aster_ui_font(metrics.body_font));
+    const int tall = MAX(tap, 2 * line + 2 * gap);
+    if (page == WIFI_LIST) {
+        int y = header("Wi-Fi", close_cb);
+        lv_obj_t *card = button(root, NULL, x, y, width, tall, details_cb, NULL);
+        connection_name = text(card, "", gap, gap, width - 2 * gap, GREEN);
+        lv_label_set_long_mode(connection_name, LV_LABEL_LONG_MODE_DOTS);
+        connection_info = text(card, "", gap, gap + line, width - 2 * gap, MUTED);
+        lv_label_set_long_mode(connection_info, LV_LABEL_LONG_MODE_DOTS);
+        y += tall + gap;
+        const int action = aster_ui_px(metrics.scale, 56);
+        aster_ui_page_title(root, (aster_ui_rect_t){x, y, width - 2 * action - 2 * gap, tap},
+                            &metrics, "附近网络", MUTED);
+        button(root, "添加", x + width - 2 * action - gap, y, action, tap, manual_cb, NULL);
+        lv_obj_t *scan = button(root, "扫描", x + width - action, y, action, tap, scan_cb, NULL);
+        scan_label = lv_obj_get_child(scan, 0);
+        y += tap + gap;
+        networks = aster_ui_scroll_column(root, (aster_ui_rect_t){x, y, width, h - y - gap}, gap);
+        list_rows();
+    } else if (page == WIFI_JOIN || page == HOTSPOT_EDIT) {
+        build_editor(selected);
+    } else if (page == HOTSPOT) {
+        const int y = header("个人热点", wifi_cb);
+        lv_obj_t *body = aster_ui_scroll_column(root, (aster_ui_rect_t){x, y, width, h - y - gap}, gap);
+        lv_obj_t *card = button(body, NULL, 0, 0, width, tall, hotspot_row_clicked, NULL);
+        const int sw = aster_ui_px(metrics.scale, 42);
+        text(card, "允许设备连接", gap, gap, width - sw - 3 * gap, FG);
+        hotspot_info = text(card, "", gap, gap + line, width - sw - 3 * gap, MUTED);
+        hotspot_switch = lv_switch_create(card);
+        lv_obj_set_size(hotspot_switch, sw, aster_ui_px(metrics.scale, 24));
+        lv_obj_align(hotspot_switch, LV_ALIGN_RIGHT_MID, -gap, 0);
+        lv_obj_remove_flag(hotspot_switch, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(hotspot_switch, lv_color_hex(ACCENT),
+                                  LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_add_event_cb(hotspot_switch, hotspot_toggle_cb, LV_EVENT_VALUE_CHANGED, NULL);
+        lv_obj_t *name = button(body, NULL, 0, 0, width, tall, hotspot_edit_cb, NULL);
+        text(name, "热点名称", gap, gap, width - 2 * gap, MUTED);
+        hotspot_name = text(name, ap_state.ssid, gap, gap + line, width - 2 * gap, FG);
+        lv_label_set_long_mode(hotspot_name, LV_LABEL_LONG_MODE_DOTS);
+        button(body, "修改连接密码", 0, 0, width, tap, hotspot_edit_cb, NULL);
+        text(body, "本机 IP  192.168.4.1", 0, 0, width, FG);
+    } else if (page == WIFI_FORGET_CONFIRM) {
+        char saved[33] = {0};
+        aster_device_wifi_last_ssid(saved, sizeof(saved));
+        lv_obj_t *card = aster_ui_confirm_card(root, w, h, "忘记网络", saved,
+            "将删除保存的连接密码。再次连接时需要重新输入。", PANEL, FG, MUTED, ACCENT);
+        lv_obj_update_layout(card);
+        aster_ui_action_button(card, aster_ui_confirm_action(card, &metrics, false), &metrics,
+                               "取消", BG, RULE, FG, cancel_forget_cb, NULL);
+        aster_ui_action_button(card, aster_ui_confirm_action(card, &metrics, true), &metrics,
+            "确认忘记", BG, RULE, RED, action_cb, (void *)(uintptr_t)ASTER_PLAT_WIFI_OP_FORGET);
+    } else {
+        const int y = header("网络详情", wifi_cb);
+        aster_wifi_status_t st = {0};
+        aster_device_wifi_status(&st);
+        char saved[33] = {0};
+        aster_device_wifi_last_ssid(saved, sizeof(saved));
+        const int bottom = h - gap - tap;
+        lv_obj_t *body = aster_ui_scroll_column(root,
+            (aster_ui_rect_t){x, y, width, bottom - y - gap}, gap);
+        connection_name = text(body, st.ssid[0] ? st.ssid : saved, 0, 0, width, FG);
+        connection_info = text(body, "", 0, 0, width, MUTED);
+        const bool linked = st.state == ASTER_PLAT_WIFI_STATE_COMPLETED;
+        const uintptr_t action = linked ? ASTER_PLAT_WIFI_OP_DISCONNECT : ASTER_PLAT_WIFI_OP_RECONNECT;
+        aster_ui_rect_t left = aster_ui_action_pair(width, gap, tap, false);
+        aster_ui_rect_t right = aster_ui_action_pair(width, gap, tap, true);
+        button(root, linked ? "断开连接" : "重新连接", x, bottom, left.w, tap, action_cb, (void *)action);
+        lv_obj_t *forget = button(root, "忘记此网络", x + right.x, bottom, right.w, tap, forget_cb, NULL);
+        lv_obj_set_style_text_color(lv_obj_get_child(forget, 0), lv_color_hex(RED), 0);
+    }
+    aster_wifi_settings_tick();
 }
 
 static void deleted(lv_event_t *e)
@@ -614,6 +623,7 @@ void aster_wifi_settings_open(lv_obj_t *parent, void (*close_owner)(void))
 	lv_obj_update_layout(parent);
 	w = lv_obj_get_content_width(parent);
 	h = lv_obj_get_content_height(parent);
+	metrics = aster_ui_metrics(w, h);
 	owner_close = close_owner;
 	root = lv_obj_create(parent);
 	lv_obj_add_flag(root, LV_OBJ_FLAG_FLOATING);
@@ -648,8 +658,6 @@ void aster_wifi_settings_tick(void)
 			failed(err);
 		else if (completed == ASTER_PLAT_WIFI_OP_SCAN) {
 			if (!aster_device_wifi_scan_results(aps, ASTER_WIFI_AP_MAX, &ap_count)) {
-				for (int i = 0; i < ap_count; i++)
-					aster_ui_font_warm(16, aps[i].ssid);
 				list_rows();
 			}
 		} else if (completed == ASTER_PLAT_WIFI_OP_FORGET)

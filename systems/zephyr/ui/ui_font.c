@@ -8,6 +8,7 @@
  * nearest published face; rasterized glyph pixels are never resized here.
  */
 #include "ui_font.h"
+#include "ui_layout.h"
 #include "font_sd.h"
 #include "system_font.h"
 
@@ -155,30 +156,12 @@ void aster_ui_font_warm(uint8_t px, const char *utf8)
 
 /* Prepare the common body/title sizes after hardware orientation is known.
  * Exact requested sizes still work independently; no glyph bitmap is scaled. */
-static uint8_t screen_font_px(uint32_t role, uint32_t width, uint32_t height)
-{
-	uint64_t x = (uint64_t)width * role * 256u / 320u,
-	         y = (uint64_t)height * role * 256u / 480u;
-	uint64_t request = MIN(x, y), best = UINT64_MAX;
-	uint8_t pick = ASTER_FONT_UI_PX;
-	for (uint32_t i = 0; i < aster_font_sd_face_n(); i++) {
-		uint8_t px = aster_font_sd_face_px(i);
-		uint64_t size = (uint64_t)px * 256u;
-		uint64_t d = size > request ? size - request : request - size;
-		if (d < best) {
-			best = d;
-			pick = px;
-		}
-	}
-	return pick;
-}
-
 void aster_ui_fonts_prepare(uint32_t width, uint32_t height, const char *title)
 {
 	const char *common =
 	        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .,:;!?+-/%()";
-	uint8_t body = screen_font_px(16, width, height),
-	        heading = screen_font_px(20, width, height);
+	const aster_ui_metrics_t m = aster_ui_metrics(width, height);
+	uint8_t body = m.body_font, heading = m.title_font;
 	(void)aster_font_sd_poll();
 	(void)aster_ui_font(body);
 	aster_ui_font_warm(body, common);

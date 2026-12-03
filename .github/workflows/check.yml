@@ -8,6 +8,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install font test dependencies
+        run: |
+          python -m pip install -r requirements-ci.txt
+          python -c 'import numpy, freetype, fontTools'
+      - name: Stage the patched Zephyr USB serial driver
+        run: |
+          export ZEPHYR_BASE="$RUNNER_TEMP/aster-zephyr-usb"
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          manifest = Path('west.yml').read_text(encoding='utf-8')
+          revision = re.search(r'^\s+revision: ([0-9a-f]{40})$', manifest, re.M)[1]
+          relative = 'drivers/serial/serial_esp32_usb.c'
+          driver = Path(os.environ['ZEPHYR_BASE']) / relative
+          driver.parent.mkdir(parents=True, exist_ok=True)
+          url = f'https://raw.githubusercontent.com/zephyrproject-rtos/zephyr/{revision}/{relative}'
+          with urlopen(url, timeout=30) as source:
+              driver.write_bytes(source.read())
+          PY
+          git -C "$ZEPHYR_BASE" apply "$GITHUB_WORKSPACE/patches/aster_zephyr_v4.4.2_usb_serial_console_batch.patch"
+          printf 'ZEPHYR_BASE=%s\n' "$ZEPHYR_BASE" >> "$GITHUB_ENV"
       - run: python tools/check_docs.py
       - run: python tools/host.py
       - run: python -m unittest discover -s tests -v

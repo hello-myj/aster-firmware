@@ -68,45 +68,31 @@ int main(void)
 ''')
 
     def test_unchanged_app_caption_does_not_request_another_warm(self):
-        s = (ROOT / 'systems/zephyr/ui/launcher/flux.c').read_text()
-        helper = s[s.index('static void set_label_text') : s.index('static lv_obj_t *icon(')]
-        run_c(
-            r'''
+        source = (ROOT / 'systems/zephyr/ui/ui_controls.h').read_text(encoding='utf8')
+        helper = source[source.index('static inline void aster_ui_update_label'):
+                        source.index('static inline lv_obj_t *aster_ui_action_button')]
+        run_c(r"""
 #include <assert.h>
-#include <stdint.h>
-#include <stdbool.h>
 #include <string.h>
-typedef struct {int px;} lv_font_t;
-typedef struct {const char *text;const lv_font_t *font;uintptr_t spec;} lv_obj_t;
-static lv_font_t generic={0};
-static int warm_calls;
-static const lv_font_t *aster_ui_font(int px) {(void)px;return &generic;}
-static unsigned aster_flux_font_pixels(int size,int zoom,const char *text) {(void)size;(void)zoom;return (unsigned char)*text>=128?14:10;}
-static const lv_font_t *aster_flux_font(unsigned px,const char *text) {assert(text);generic.px=px;warm_calls++;return &generic;}
+typedef struct {const char *text;} lv_obj_t;
+static int warm_calls, warmed_px;
 static const char *lv_label_get_text(lv_obj_t *o) {return o->text;}
-static void *lv_obj_get_user_data(lv_obj_t *o) {return (void *)o->spec;}
-static int as(int px){return px*3/4;}
-static int ax(int px){return px*3/4;}
-static void lv_obj_set_width(lv_obj_t *o,int width){(void)o;assert(width==75);}
-static void lv_obj_set_style_transform_scale_x(lv_obj_t *o,int scale,int part){(void)o;(void)part;assert(scale==256);}
-static void lv_obj_set_style_transform_scale_y(lv_obj_t *o,int scale,int part){(void)o;(void)part;assert(scale==256);}
-static void aster_ui_font_warm(int px,const char *s) {(void)px;(void)s;}
-static void lv_obj_set_style_text_font(lv_obj_t *o,const lv_font_t *f,int part) {(void)part;o->font=f;}
+static void aster_ui_font_warm(int px,const char *s) {assert(s);warm_calls++;warmed_px=px;}
 static void lv_label_set_text(lv_obj_t *o,const char *s) {o->text=s;}
-'''
-            + helper
-            + r'''
+""" + helper + r"""
 int main(void) {
- lv_obj_t label={.text="",.spec=(16u<<24)|(160u<<12)|100u};
- set_caption_text(&label,"Package");assert(warm_calls==1 && generic.px==10);
- for(int i=0;i<10;i++) set_caption_text(&label,"Package");
- assert(warm_calls==1);
- set_caption_text(&label,"包元数据");assert(warm_calls==2 && generic.px==10);
- set_caption_text(&label,"新的介绍");assert(warm_calls==3);
- return 0;
+    lv_obj_t label={.text=""};
+    aster_ui_update_label(&label,"Package",32);
+    assert(warm_calls==1 && warmed_px==32);
+    for(int i=0;i<10;i++) aster_ui_update_label(&label,"Package",32);
+    assert(warm_calls==1);
+    aster_ui_update_label(&label,"包元数据",32);
+    assert(warm_calls==2 && warmed_px==32);
+    aster_ui_update_label(&label,"新的介绍",16);
+    assert(warm_calls==3 && warmed_px==16);
+    return 0;
 }
-'''
-        )
+""")
 
     def test_per_size_cache_lru_and_lifetime(self):
         s = (ROOT / 'systems/zephyr/ui/font_sd.c').read_text()
@@ -348,3 +334,8 @@ int main(void) {
             unchanged,
             bake.rasterize(ROOT / 'resources/fonts/ui.ttf', 16, text, bake.make_lut(1), 4),
         )
+        for px in (24, 32, 40):
+            with self.subTest(large_px=px):
+                args = (ROOT / 'resources/fonts/ui.ttf', px, text, bake.make_lut(1), 4)
+                self.assertEqual(bake.rasterize(*args),
+                                 bake.rasterize(*args, bake.NATIVE_HINT_MAX_DEFAULT))

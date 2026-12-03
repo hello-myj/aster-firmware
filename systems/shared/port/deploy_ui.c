@@ -5,6 +5,7 @@
 #include "aster_os.h"
 #include "ui_lvgl.h"
 #include "ui_font.h"
+#include "ui_controls.h"
 #include "touch_ui.h"
 #include "gesture.h"
 #include <stdio.h>
@@ -12,16 +13,6 @@ static lv_obj_t *root, *title, *stage, *bar, *detail, *clock_label, *button;
 static aster_deploy_snapshot shown;
 static struct aster_touch_ui_state touch;
 static uint64_t last_draw;
-
-static lv_obj_t *label(int y, unsigned px)
-{
-    lv_obj_t *o = lv_label_create(root);
-    lv_obj_set_pos(o, 16, y);
-    lv_obj_set_width(o, aster_ui_lvgl_layout_width() - 32);
-    lv_obj_set_style_text_font(o, aster_ui_font(px), 0);
-    lv_obj_set_style_text_color(o, lv_color_hex(0x203048), 0);
-    return o;
-}
 
 static void dismiss(lv_event_t *e)
 {
@@ -52,32 +43,26 @@ bool aster_deploy_ui_tick(void)
         int w = aster_ui_lvgl_layout_width(), h = aster_ui_lvgl_layout_height();
         if (!aster_ui_lvgl_screen())
             return false;
-        root = lv_obj_create(lv_layer_top());
-        lv_obj_remove_style_all(root);
-        lv_obj_set_size(root, w, h);
+        const aster_ui_metrics_t m = aster_ui_metrics(w, h);
+        const int x = (w - m.content_w) / 2;
+        const int y = m.margin + m.tap;
+        const int footer = h - m.margin - m.tap;
+        root = aster_ui_container(lv_layer_top(), (aster_ui_rect_t){0, 0, w, h});
+        lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_color(root, lv_color_hex(0xf2f5fa), 0);
         lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-        lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
-        bool short_screen = h < 300;
-        int top = (h > 320 ? (h - 320) / 2 : 0);
-        title = label(top + (short_screen ? 12 : 20), 20);
-        stage = label(top + (short_screen ? 48 : 62), 16);
-        bar = lv_bar_create(root);
-        lv_obj_set_pos(bar, 16, top + (short_screen ? 82 : 102));
-        lv_obj_set_size(bar, w - 32, 12);
+        title = aster_ui_page_title(root, (aster_ui_rect_t){x, m.gap, m.content_w, m.tap},
+                                   &m, "串口传输与安装", 0x203048);
+        lv_obj_t *body = aster_ui_scroll_column(root,
+            (aster_ui_rect_t){x, y, m.content_w, footer - y - m.gap}, m.gap);
+        stage = aster_ui_control_label(body, "", m.content_w, m.body_font, 0x203048);
+        bar = lv_bar_create(body);
+        lv_obj_set_size(bar, m.content_w, aster_ui_px(m.scale, 12));
         lv_bar_set_range(bar, 0, 1000);
-        detail = label(top + (short_screen ? 104 : 134), 12);
-        lv_obj_set_height(detail, short_screen ? 36 : 72);
-        lv_label_set_long_mode(detail, LV_LABEL_LONG_MODE_WRAP);
-        clock_label = label(top + (short_screen ? 148 : 210), 12);
-        button = lv_button_create(root);
-        lv_obj_set_pos(button, 16, h - 58);
-        lv_obj_set_size(button, w - 32, 38);
-        lv_obj_add_event_cb(button, dismiss, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *text = lv_label_create(button);
-        lv_obj_set_style_text_font(text, aster_ui_font(16), 0);
-        lv_label_set_text(text, "返回桌面");
-        lv_obj_center(text);
+        detail = aster_ui_control_label(body, "", m.content_w, m.body_font, 0x203048);
+        clock_label = aster_ui_control_label(body, "", m.content_w, m.body_font, 0x203048);
+        button = aster_ui_action_button(root, (aster_ui_rect_t){x, footer, m.content_w, m.tap},
+                    &m, "返回桌面", 0x2466dc, 0x214d90, 0xf2f5fa, dismiss, NULL);
         aster_touch_ui_reset(&touch);
         last_draw = 0;
     }
