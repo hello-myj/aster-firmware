@@ -363,8 +363,32 @@ static void dns_cleanup(void)
     dispose(h);
 }
 
+static void host_authority(void)
+{
+    static struct http_request r;
+    static const struct {
+        const char *url, *expected;
+    } cases[] = {
+        {"http://example.net/", "\r\nHost: example.net\r\n"},
+        {"http://example.net:80/", "\r\nHost: example.net\r\n"},
+        {"https://example.net/", "\r\nHost: example.net\r\n"},
+        {"https://example.net:443/", "\r\nHost: example.net\r\n"},
+        {"http://example.net:8080/", "\r\nHost: example.net:8080\r\n"},
+        {"https://example.net:8443/", "\r\nHost: example.net:8443\r\n"},
+    };
+
+    r.opts.method = ASTER_HTTP_GET;
+    r.opts.body_limit = 1024;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        assert(!aster_http_url_parse(cases[i].url, &r.url));
+        assert(!request_head(&r));
+        assert(strstr(r.tx, cases[i].expected));
+    }
+}
+
 int main(void)
 {
+    host_authority();
     signal(SIGPIPE, SIG_IGN);
     listener = socket(AF_INET, SOCK_STREAM, 0);
     assert(listener >= 0);

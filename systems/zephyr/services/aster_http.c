@@ -120,11 +120,14 @@ static int request_head(struct http_request *r)
     const char *method = r->opts.method == ASTER_HTTP_HEAD   ? "HEAD"
                          : r->opts.method == ASTER_HTTP_POST ? "POST"
                                                              : "GET";
+    char port_suffix[sizeof(":65535")] = "";
+    if (r->url.port != (r->url.tls ? 443 : 80))
+        snprintf(port_suffix, sizeof(port_suffix), ":%u", (unsigned)r->url.port);
     int n = snprintf(r->tx, sizeof(r->tx),
-                     "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: "
+                     "%s %s HTTP/1.1\r\nHost: %s%s\r\nConnection: "
                      "close\r\nAccept-Encoding: "
                      "identity\r\n%sContent-Length: %u\r\n\r\n",
-                     method, r->url.path, r->url.host, r->url.port, r->custom,
+                     method, r->url.path, r->url.host, port_suffix, r->custom,
                      (unsigned)r->opts.body_length);
     if (n < 0 || (size_t)n >= sizeof(r->tx))
         return -EMSGSIZE;
