@@ -45,8 +45,9 @@ static inline aster_ui_rect_t aster_ui_action_pair(int width, int gap, int heigh
 }
 
 typedef struct {
-    aster_ui_rect_t stage, caption, launch, previous, next;
-    bool compact;
+    aster_ui_rect_t stage, caption, launch, track, previous, next;
+    int status_h;
+    bool compact, narrow_portrait;
 } aster_ui_launcher_home_t;
 
 static inline int aster_ui_launcher_status_height(int width, int height)
@@ -61,23 +62,35 @@ static inline aster_ui_launcher_home_t aster_ui_launcher_home(int width, int hei
                                                              int caption_h)
 {
     const aster_ui_metrics_t m = aster_ui_metrics(width, height);
-    const int body_h = height - status_h;
     const int design_tap = aster_ui_px(m.scale, 33);
     const int tap = design_tap > 44 ? design_tap : 44;
-    const bool compact = body_h < 6 * tap + 2 * m.gap;
-    const int footer = body_h - tap - (compact ? m.gap : 0);
+    const bool compact = height - status_h < 6 * tap + 2 * m.gap;
+    const bool narrow_portrait = compact && width < 320 && height > width;
+    const int home_status_h = narrow_portrait ? m.body_font + m.gap / 2 : status_h;
+    const int body_h = height - home_status_h;
+    const int track_h = narrow_portrait ? tap - m.margin : tap;
+    const int arrow_w = narrow_portrait ? track_h : tap;
+    const int arrow_margin = narrow_portrait ? 0 : m.margin;
+    const int bottom_gap = narrow_portrait ? m.gap / 4 : compact ? m.gap : 0;
+    const int footer = body_h - tap - bottom_gap;
     const int launch_y = compact ? footer : footer - tap;
-    const int side = compact ? m.margin + tap + m.gap : width * 17 / 320;
-    const int stage_y = tap + (compact ? m.gap : m.gap + m.gap / 2);
+    const int content_x = narrow_portrait ? m.margin + m.gap / 2 : width * 17 / 320;
+    const int side = narrow_portrait ? arrow_w
+                                    : compact ? arrow_margin + arrow_w + m.gap : content_x;
+    const int stage_y = narrow_portrait ? tap - m.gap - m.gap / 2
+                                        : tap + m.gap + (compact ? 0 : m.gap / 2);
     const int caption_y = launch_y - m.gap / 2 - caption_h;
     const int height_for_stage = caption_y - stage_y;
     return (aster_ui_launcher_home_t){
         .stage = {0, stage_y, width, height_for_stage > 0 ? height_for_stage : 1},
-        .caption = {width * 17 / 320, caption_y, width - 2 * (width * 17 / 320), caption_h},
+        .caption = {content_x, caption_y, width - 2 * content_x, caption_h},
         .launch = {side, launch_y, width - 2 * side, tap},
-        .previous = {m.margin, footer, tap, tap},
-        .next = {width - m.margin - tap, footer, tap, tap},
+        .track = {side, launch_y + (tap - track_h) / 2, width - 2 * side, track_h},
+        .previous = {arrow_margin, footer, arrow_w, tap},
+        .next = {width - arrow_margin - arrow_w, footer, arrow_w, tap},
+        .status_h = home_status_h,
         .compact = compact,
+        .narrow_portrait = narrow_portrait,
     };
 }
 

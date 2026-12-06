@@ -118,7 +118,7 @@ int main(void) {
 enum {HOME,MIXER,ASTER_TOUCH_DOWN=1,ASTER_TOUCH_MOVE,ASTER_TOUCH_UP,ACT_OPEN};
 typedef struct {uint32_t x,y,action;} aster_touch_evt_t;
 typedef void lv_indev_t;
-static aster_ui_rect_t launch_touch, ribbon_touch;
+static aster_ui_rect_t launch_touch, ribbon_touch, filter_touch;
 static int launch_distance;
 static int page=HOME,group,count=13,selected[4],phase,from_phase,target_phase,pull,from_pull,action;
 static unsigned scroll_duration;
@@ -146,6 +146,11 @@ int main(void) {
  launch_touch=geometry.launch;launch_touch.y+=status;
  ribbon_touch=geometry.stage;ribbon_touch.y+=status;
  launch_distance=launch_touch.w/3;
+ filter_touch=(aster_ui_rect_t){150, ribbon_touch.y, 44, 44};
+ event(0,ribbon_touch.y,ASTER_TOUCH_DOWN);
+ assert(!drag.down); /* a filter target that overlaps the stage keeps the tap */
+ event(0,ribbon_touch.y,ASTER_TOUCH_UP);
+ filter_touch=(aster_ui_rect_t){0};
  event(0,280,ASTER_TOUCH_DOWN);event(100,180,ASTER_TOUCH_MOVE);event(120,160,ASTER_TOUCH_UP);
  assert(animating && coasting && scroll_duration>1000 && target_phase>from_phase+2500);
  assert(selected[0]==1); /* caption follows current card rather than final target */

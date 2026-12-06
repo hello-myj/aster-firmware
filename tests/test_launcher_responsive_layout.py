@@ -16,7 +16,7 @@ static int overlap(aster_ui_rect_t a, aster_ui_rect_t b)
 
 int main(void)
 {
-    const int sizes[][2] = {{240, 320}, {320, 240}, {460, 460}, {480, 480},
+    const int sizes[][2] = {{240, 320}, {272, 320}, {320, 240}, {320, 320}, {460, 460}, {480, 480},
                             {1024, 768}, {768, 1024}};
     for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
         const int w = sizes[i][0], h = sizes[i][1];
@@ -28,7 +28,7 @@ int main(void)
         for (unsigned j = 0; j < sizeof(boxes) / sizeof(boxes[0]); j++) {
             const aster_ui_rect_t box = boxes[j];
             assert(box.w > 0 && box.h > 0 && box.x >= 0 && box.y >= 0);
-            assert(box.x + box.w <= w && box.y + box.h + status <= h);
+            assert(box.x + box.w <= w && box.y + box.h + home.status_h <= h);
             assert(aster_ui_contains(box, box.x + box.w - 1, box.y + box.h - 1));
             assert(!aster_ui_contains(box, box.x + box.w, box.y));
             for (unsigned k = 0; k < j; k++)
@@ -36,7 +36,27 @@ int main(void)
         }
         assert(home.launch.h >= 44);
         assert(home.previous.h == home.launch.h && home.next.h == home.launch.h);
-        assert(home.previous.w == home.launch.h && home.next.w == home.launch.h);
+        assert(aster_ui_contains(home.launch, home.track.x, home.track.y));
+        assert(aster_ui_contains(home.launch, home.track.x + home.track.w - 1,
+                                 home.track.y + home.track.h - 1));
+        if (w < 320 && h == 320) {
+            assert(home.narrow_portrait);
+            assert(home.status_h == 20 && home.status_h + home.stage.y == 52);
+            assert(home.status_h + home.launch.y == 274);
+            assert(home.track.x == 32 && home.track.w == w - 64 && home.track.h == 32);
+            assert(home.previous.y == home.launch.y);
+            assert(home.next.y == home.previous.y);
+            assert(home.status_h + home.previous.y + home.previous.h == 318);
+            assert(home.previous.x + home.previous.w == home.track.x);
+            assert(home.next.x == home.track.x + home.track.w);
+        } else {
+            assert(!home.narrow_portrait);
+            assert(home.status_h == status);
+            assert(home.stage.y == home.launch.h + m.gap + (home.compact ? 0 : m.gap / 2));
+            assert(home.previous.x == m.margin);
+            assert(home.previous.w == home.launch.h && home.next.w == home.launch.h);
+            assert(home.track.y == home.launch.y && home.track.h == home.launch.h);
+        }
         if (h <= 320)
             assert(home.compact && home.previous.y == home.launch.y);
         else

@@ -138,7 +138,7 @@ static int catalog_warmed;
  * square; only the spacing follows the two edges. */
 static int view_w = 320, view_h = 480;
 static aster_ui_launcher_home_t home_layout;
-static aster_ui_rect_t ribbon_touch, launch_touch;
+static aster_ui_rect_t ribbon_touch, launch_touch, filter_touch;
 static int launch_distance;
 /* Ribbon art is baked in the 360x140 design. The fused rotator only accepts
  * that size; a scaled bake falls through to an LVGL alloc that halts. */
@@ -828,8 +828,12 @@ static void caption(void)
                       lv_font_get_line_height(lv_obj_get_style_text_font(description, 0)));
     snprintf(buf, sizeof(buf), "%02d / %02d", count ? selected[group] + 1 : 0, count);
     set_text(position, buf);
-    snprintf(buf, sizeof(buf), "拉开%s", e ? e->name : "应用");
-    set_label_text(pull_label, buf, true);
+    if (home_layout.narrow_portrait) {
+        set_label_text(pull_label, "向右拉开", true);
+    } else {
+        snprintf(buf, sizeof(buf), "拉开%s", e ? e->name : "应用");
+        set_label_text(pull_label, buf, true);
+    }
     lv_obj_set_height(pull_label,
                       lv_font_get_line_height(lv_obj_get_style_text_font(pull_label, 0)));
     set_text(filter_label, group_names[group]);
@@ -879,8 +883,15 @@ static void redraw(void)
     if (!stage || page != HOME)
         return;
     int center = nearest(phase), wanted[RIBBONS], n = 0;
-    const int fit = MIN(fit256(), home_layout.stage.h * 256 / 140);
-    const int stage_center = MIN(home_layout.stage.h / 2, 126 * fit / 256);
+    const bool narrow = home_layout.narrow_portrait;
+    int fit = MIN(fit256(), home_layout.stage.h * 256 / 140);
+    /* Make room for the edges of the foreground ribbon and the two tilted
+     * neighbours on narrow portrait screens. Keep the gesture pitch in design units. */
+    if (narrow)
+        fit = MIN(fit, home_layout.caption.w * 256 / 360);
+    const int pitch = narrow ? 76 : FLUX_RIBBON_PITCH;
+    const int stage_center = narrow ? home_layout.stage.h / 2
+                                    : MIN(home_layout.stage.h / 2, 126 * fit / 256);
     for (int rel = -2; rel <= 2 && count; rel++) {
         int idx = ids[wrap(center + rel, count)];
         bool duplicate = false;
@@ -905,9 +916,11 @@ static void redraw(void)
         for (int i = 0; i < count; i++)
             if (ids[i] == ribbons[k].entry)
                 index[k] = i;
-        int idx = index[k], d = idx < 0 ? INT32_MAX : distance(idx, phase, count);
+        int idx = index[k], d = idx < 0 ? 2400 : distance(idx, phase, count);
         int a = abs(d);
-        if (idx < 0 || a >= 2400 || !ribbons[k].art) {
+        int opacity = narrow ? 255 - a * 100 / 1000 - MAX(0, a - 1000) * 65 / 1000
+                             : MAX(46, 255 - a * 97 / 1000);
+        if (a >= 2400 || opacity <= 0 || !ribbons[k].art) {
             lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
@@ -919,15 +932,15 @@ static void redraw(void)
         /* The selected ribbon settles on the native pixel grid: its already
    * antialiased glyphs and icons must not get a second resampling pass.
    * Neighbours still fan out, and drag/settle motion remains continuous. */
-        lv_image_set_rotation(o, wrap(CLAMP(d * 60 / 1000, -120, 120), 3600));
+        lv_image_set_rotation(o, wrap(CLAMP(d * (narrow ? 75 : 60) / 1000, -120, 120), 3600));
         if (f == 256) {
             lv_obj_set_pos(o, centered_x - 20 + a * 9 / 1000 + shift,
-                           stage_center + d * FLUX_RIBBON_PITCH / 1000 - 70);
+                           stage_center + d * pitch / 1000 - 70);
             lv_image_set_pivot(o, 180, 70);
             lv_image_set_scale(o, zoom);
         } else {
             int design_x = -20 + a * 9 / 1000 + shift;
-            int offset_y = d * FLUX_RIBBON_PITCH / 1000;
+            int offset_y = d * pitch / 1000;
             int sc = zoom * f / 256;
             if (sc < 1)
                 sc = 1;
@@ -936,12 +949,12 @@ static void redraw(void)
             lv_image_set_pivot(o, 180, 70);
             lv_image_set_scale(o, (uint32_t)sc);
         }
-        lv_obj_set_style_image_opa(o, MAX(46, 255 - a * 97 / 1000), 0);
+        lv_obj_set_style_image_opa(o, opacity, 0);
     }
     ribbon_order(index);
     const int inset = MAX(2, as(3));
     const int knob_extra = home_layout.compact ? 0 : as(16);
-    const int travel = MAX(0, home_layout.launch.w - home_layout.launch.h - knob_extra);
+    const int travel = MAX(0, home_layout.track.w - home_layout.track.h - knob_extra);
     lv_obj_set_x(handle, inset + MIN(travel, ax(pull)));
     last_draw = aster_os_uptime_ms();
     aster_ui_lvgl_request_frame();
@@ -1093,26 +1106,28 @@ static void home_arrow(aster_ui_rect_t target, const aster_ui_metrics_t *m, int 
                                              FG, clicked, (void *)(intptr_t)action);
     lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
-    lv_obj_center(icon(button, art, 0, 0, 13, 0x819b64));
+    lv_obj_center(icon(button, art, 0, 0, home_layout.narrow_portrait ? 20 : 13, 0x819b64));
 }
 
-static void build_home(void)
+static void build_home(int status_h)
 {
     const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
-    const int line = lv_font_get_line_height(aster_ui_font(m.body_font));
-    const int status_h = aster_ui_launcher_status_height(view_w, view_h);
-    home_layout = aster_ui_launcher_home(view_w, view_h, status_h, line);
     ribbon_touch = home_layout.stage;
     ribbon_touch.y += status_h;
     launch_touch = home_layout.launch;
     launch_touch.y += status_h;
     launch_distance = MAX(36, home_layout.launch.w * 320 / view_w / 3);
+    const bool narrow = home_layout.narrow_portrait;
     const int margin = home_layout.caption.x;
     const int tap = home_layout.launch.h;
     const int filter_w = MAX(tap, ax(53));
-    text(body, "流光", 16, 0, 110, FG, 20, 320);
-    lv_obj_t *filter = aster_ui_action_button(body,
-        (aster_ui_rect_t){view_w - margin - filter_w, 0, filter_w, tap},
+    const int filter_x = view_w - margin - filter_w;
+    const int header_h = narrow ? home_layout.stage.y - m.gap : tap;
+    const aster_ui_rect_t filter_rect = {filter_x, 0, filter_w, tap};
+    filter_touch = filter_rect;
+    filter_touch.y += status_h;
+    lv_obj_t *title = text(body, "流光", 16, 0, 110, FG, 20, 320);
+    lv_obj_t *filter = aster_ui_action_button(body, filter_rect,
         &m, NULL, BG, BG, DIM, clicked, (void *)(intptr_t)ACT_FILTERS);
     const int pill_h = MAX(24, as(25));
     lv_obj_t *pill = aster_ui_container(filter, (aster_ui_rect_t){0, 0, filter_w, pill_h});
@@ -1122,7 +1137,7 @@ static void build_home(void)
     lv_obj_set_style_border_width(pill, 1, 0);
     lv_obj_set_style_border_color(pill, lv_color_hex(0x394330), 0);
     lv_obj_remove_flag(pill, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(pill, LV_ALIGN_TOP_LEFT, 0, (tap - pill_h) / 4);
+    lv_obj_align(pill, LV_ALIGN_TOP_LEFT, 0, (header_h - pill_h) / (narrow ? 2 : 4));
     filter_label = text(pill, group_names[group], 0, 0, 53, DIM, 16, 200);
     lv_obj_set_width(filter_label, filter_w);
     lv_obj_set_style_text_align(filter_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -1130,7 +1145,16 @@ static void build_home(void)
 
     position = text(body, "", 0, 0, 55, 0x91a184, 16, 128);
     lv_obj_set_style_text_align(position, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(position, view_w - margin - ax(55), home_layout.stage.y - MAX(15, as(17)));
+    if (narrow) {
+        const int counter_w = 64;
+        const int position_h = lv_font_get_line_height(lv_obj_get_style_text_font(position, 0));
+        const int title_h = lv_font_get_line_height(lv_obj_get_style_text_font(title, 0));
+        lv_obj_set_width(position, counter_w);
+        lv_obj_set_pos(position, filter_x - m.gap - counter_w, (header_h - position_h) / 2);
+        lv_obj_set_pos(title, margin, (header_h - title_h) / 2);
+    } else {
+        lv_obj_set_pos(position, view_w - margin - ax(55), home_layout.stage.y - MAX(15, as(17)));
+    }
     if (!home_layout.compact) {
         lv_obj_t *subtitle = text(body, "上下拨动浏览", 17, 0, 190, 0x91a184, 16, 144);
         lv_obj_set_y(subtitle, home_layout.stage.y - MAX(15, as(17)));
@@ -1154,19 +1178,20 @@ static void build_home(void)
     lv_obj_set_width(description, home_layout.caption.w);
     lv_obj_set_pos(description, home_layout.caption.x, home_layout.caption.y);
 
-    lv_obj_t *track = aster_ui_container(body, home_layout.launch);
+    const int track_h = home_layout.track.h;
+    lv_obj_t *track = aster_ui_container(body, home_layout.track);
     lv_obj_set_style_bg_color(track, lv_color_hex(0x24291d), 0);
     lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(track, tap / 2, 0);
+    lv_obj_set_style_radius(track, track_h / 2, 0);
     lv_obj_set_style_border_width(track, 1, 0);
     lv_obj_set_style_border_color(track, lv_color_hex(0x4b5934), 0);
     const int inset = MAX(2, as(3));
-    const int knob_h = tap - 2 * inset, knob_w = knob_h + (home_layout.compact ? 0 : as(16));
+    const int knob_h = track_h - 2 * inset, knob_w = knob_h + (home_layout.compact ? 0 : as(16));
     const int right_space = home_layout.compact ? m.gap : 3 * m.gap;
-    int label_w = home_layout.launch.w - knob_w - right_space - m.gap;
+    int label_w = home_layout.track.w - knob_w - right_space - m.gap;
     if (!home_layout.compact) {
         lv_obj_t *line = aster_ui_container(track,
-            (aster_ui_rect_t){knob_w + m.gap, tap / 2, label_w, MAX(1, as(1))});
+            (aster_ui_rect_t){knob_w + m.gap, track_h / 2, label_w, MAX(1, as(1))});
         lv_obj_set_style_bg_color(line, lv_color_hex(0x485335), 0);
         lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
         lv_obj_align(icon(track, ICON_ARROW, 0, 0, 15, DIM), LV_ALIGN_RIGHT_MID, -m.gap, 0);
@@ -1413,11 +1438,19 @@ static void show_page(int next)
         clock_date = power_label = timeout_button = NULL;
     system_memory_label = NULL;
     page = next;
-    const int status_h = aster_ui_launcher_status_height(view_w, view_h);
+    int status_h = aster_ui_launcher_status_height(view_w, view_h);
+    if (next == HOME) {
+        const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+        const int line = lv_font_get_line_height(aster_ui_font(m.body_font));
+        home_layout = aster_ui_launcher_home(view_w, view_h, status_h, line);
+        status_h = home_layout.status_h;
+    }
+    lv_obj_t *brand = lv_obj_get_child(root, 0);
+    lv_obj_set_height(brand, status_h);
+    lv_obj_set_height(lv_obj_get_parent(battery_label), status_h);
     body = box(root, 0, 0, 320, 480, next == HOME ? BG : 0x181b18, 0);
     lv_obj_set_y(body, status_h);
     lv_obj_set_height(body, view_h - status_h);
-    lv_obj_t *brand = lv_obj_get_child(root, 0);
     /* Top bar is independent of page destruction. */
     lv_obj_t *name = lv_obj_get_child(brand, 0), *mark = lv_obj_get_child(brand, 1);
     if (next == HOME) {
@@ -1433,7 +1466,7 @@ static void show_page(int next)
         lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
     }
     if (next == HOME)
-        build_home();
+        build_home(status_h);
     else if (next == FILTERS)
         build_filters();
     else if (next == MIXER)
@@ -1556,7 +1589,9 @@ static void touch(const aster_touch_evt_t *raw)
     if (e->action == ASTER_TOUCH_DOWN) {
         memset(&drag, 0, sizeof(drag));
         const bool on_launch = aster_ui_contains(launch_touch, raw->x, raw->y);
-        if (owned && (on_launch || aster_ui_contains(ribbon_touch, raw->x, raw->y))) {
+        const bool on_ribbon = aster_ui_contains(ribbon_touch, raw->x, raw->y) &&
+                               !aster_ui_contains(filter_touch, raw->x, raw->y);
+        if (owned && (on_launch || on_ribbon)) {
             aster_ui_lvgl_pointer(raw->x, raw->y, false);
             drag.down = true;
             drag.handle = on_launch;
