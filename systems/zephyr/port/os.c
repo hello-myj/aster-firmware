@@ -3,6 +3,7 @@
 #include "aster_mem.h"
 #include "aster_time.h"
 #include <zephyr/kernel.h>
+#include <zephyr/sys/sys_heap.h>
 #include <errno.h>
 #include "../../shared/port/files.inc"
 
@@ -20,6 +21,26 @@ static void release(void *p, unsigned region)
     else if (region == ASTER_OS_MEM_INTERNAL)
         aster_dram_free(p);
 }
+
+#if defined(CONFIG_SYS_HEAP_RUNTIME_STATS) && K_HEAP_MEM_POOL_SIZE > 0
+extern struct k_heap _system_heap;
+
+static int heap_stats(unsigned region, aster_os_heap_stats_t *out)
+{
+    if (!out)
+        return -EINVAL;
+    if (region != ASTER_OS_MEM_INTERNAL)
+        return -ENOTSUP;
+    struct sys_memory_stats stats;
+    k_spinlock_key_t key = k_spin_lock(&_system_heap.lock);
+    int err = sys_heap_runtime_stats_get(&_system_heap.heap, &stats);
+    k_spin_unlock(&_system_heap.lock, key);
+    if (!err)
+        *out = (aster_os_heap_stats_t){.total_bytes = stats.allocated_bytes + stats.free_bytes,
+                                      .free_bytes = stats.free_bytes};
+    return err;
+}
+#endif
 
 static uint64_t uptime(void)
 {
@@ -185,6 +206,9 @@ const aster_os_ops_t aster_os_backend = {.size = sizeof(aster_os_ops_t),
                                          .name = "zephyr",
                                          .alloc = alloc,
                                          .free = release,
+#if defined(CONFIG_SYS_HEAP_RUNTIME_STATS) && K_HEAP_MEM_POOL_SIZE > 0
+                                         .heap_stats = heap_stats,
+#endif
                                          .uptime_ms = uptime,
                                          .cycle_us = cycles,
                                          .sleep_ms = sleep_ms,

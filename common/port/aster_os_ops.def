@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 ASTER_OS_OP(void *, alloc, (size_t bytes,unsigned region), (bytes,region), ptr)
 ASTER_OS_OP(void, free, (void *memory,unsigned region), (memory,region), void)
+ASTER_OS_OP(int, heap_stats, (unsigned region,aster_os_heap_stats_t *out), (region,out), status)
 ASTER_OS_OP(uint64_t, uptime_ms, (void), (), u64)
 ASTER_OS_OP(uint32_t, cycle_us, (void), (), u32)
 ASTER_OS_OP(void, sleep_ms, (uint32_t milliseconds), (milliseconds), void)

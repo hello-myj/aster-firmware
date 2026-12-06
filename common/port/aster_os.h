@@ -11,6 +11,10 @@
 
 enum { ASTER_OS_MEM_EXTERNAL, ASTER_OS_MEM_INTERNAL };
 
+typedef struct {
+    size_t total_bytes, free_bytes, largest_free_block;
+} aster_os_heap_stats_t;
+
 enum {
     ASTER_OS_READ = 1,
     ASTER_OS_WRITE = 2,

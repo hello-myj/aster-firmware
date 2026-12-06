@@ -2,6 +2,7 @@
 #include "aster_os.h"
 #include "aster_mem.h"
 #include "aster_time.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -22,6 +23,18 @@ static void release(void *p, unsigned region)
         aster_psram_free(p);
     else if (region == ASTER_OS_MEM_INTERNAL)
         aster_dram_free(p);
+}
+
+static int heap_stats(unsigned region, aster_os_heap_stats_t *out)
+{
+    if (!out || (region != ASTER_OS_MEM_INTERNAL && region != ASTER_OS_MEM_EXTERNAL))
+        return -EINVAL;
+    const uint32_t caps = (region == ASTER_OS_MEM_INTERNAL ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) |
+                          MALLOC_CAP_8BIT;
+    *out = (aster_os_heap_stats_t){.total_bytes = heap_caps_get_total_size(caps),
+                                  .free_bytes = heap_caps_get_free_size(caps),
+                                  .largest_free_block = heap_caps_get_largest_free_block(caps)};
+    return 0;
 }
 
 static uint64_t uptime(void)
@@ -174,6 +187,7 @@ const aster_os_ops_t aster_os_backend = {.size = sizeof(aster_os_ops_t),
                                          .name = "espidf",
                                          .alloc = alloc,
                                          .free = release,
+                                         .heap_stats = heap_stats,
                                          .uptime_ms = uptime,
                                          .cycle_us = cycles,
                                          .sleep_ms = sleep_ms,

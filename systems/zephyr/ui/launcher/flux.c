@@ -17,11 +17,6 @@
 #include <stdlib.h>
 #if defined(ASTER_SYSTEM_ESP_IDF)
 #include "esp_app_desc.h"
-#include "esp_heap_caps.h"
-#elif defined(__ZEPHYR__) && defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
-#include <zephyr/kernel.h>
-#include <zephyr/sys/sys_heap.h>
-extern struct k_heap _system_heap;
 #endif
 #include "launcher.h"
 #include "ui_controls.h"
@@ -1355,34 +1350,27 @@ static void system_memory_refresh(void)
         return;
     const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
     char info[240];
-#if defined(ASTER_SYSTEM_ESP_IDF)
-    const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    const uint32_t external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-    size_t internal_total = heap_caps_get_total_size(internal);
-    size_t external_total = heap_caps_get_total_size(external);
-    size_t internal_free = heap_caps_get_free_size(internal);
-    size_t external_free = heap_caps_get_free_size(external);
-    snprintf(info, sizeof(info),
-             "片内堆  %u / %u KiB\nPSRAM 堆  %u / %u KiB\n"
-             "PSRAM 空闲  %u KiB\n最大连续空闲块  %u KiB",
-             (unsigned)((internal_total - MIN(internal_free, internal_total)) / 1024),
-             (unsigned)(internal_total / 1024),
-             (unsigned)((external_total - MIN(external_free, external_total)) / 1024),
-             (unsigned)(external_total / 1024), (unsigned)(external_free / 1024),
-             (unsigned)(heap_caps_get_largest_free_block(external) / 1024));
-#else
-    aster_system_info_t profile = {0};
-    (void)aster_service_system_info(&profile);
-    snprintf(info, sizeof(info), "PSRAM 容量  %u KiB", (unsigned)(profile.ram_external / 1024));
-#if defined(__ZEPHYR__) && defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
-    struct sys_memory_stats st = {0};
-    if (!sys_heap_runtime_stats_get(&_system_heap.heap, &st))
-        snprintf(info, sizeof(info), "内核堆  %u / %u KiB\nPSRAM 容量  %u KiB",
-                 (unsigned)(st.allocated_bytes / 1024),
-                 (unsigned)((st.allocated_bytes + st.free_bytes) / 1024),
-                 (unsigned)(profile.ram_external / 1024));
-#endif
-#endif
+    aster_os_heap_stats_t internal = {0}, external = {0};
+    const bool internal_available = !aster_os_heap_stats(ASTER_OS_MEM_INTERNAL, &internal);
+    const size_t internal_used = internal.total_bytes - MIN(internal.free_bytes, internal.total_bytes);
+    if (!aster_os_heap_stats(ASTER_OS_MEM_EXTERNAL, &external)) {
+        const size_t external_used = external.total_bytes - MIN(external.free_bytes, external.total_bytes);
+        snprintf(info, sizeof(info),
+                 "片内堆  %u / %u KiB\nPSRAM 堆  %u / %u KiB\n"
+                 "PSRAM 空闲  %u KiB\n最大连续空闲块  %u KiB",
+                 (unsigned)(internal_used / 1024), (unsigned)(internal.total_bytes / 1024),
+                 (unsigned)(external_used / 1024), (unsigned)(external.total_bytes / 1024),
+                 (unsigned)(external.free_bytes / 1024), (unsigned)(external.largest_free_block / 1024));
+    } else {
+        aster_system_info_t profile = {0};
+        (void)aster_service_system_info(&profile);
+        if (internal_available)
+            snprintf(info, sizeof(info), "内核堆  %u / %u KiB\nPSRAM 容量  %u KiB",
+                     (unsigned)(internal_used / 1024), (unsigned)(internal.total_bytes / 1024),
+                     (unsigned)(profile.ram_external / 1024));
+        else
+            snprintf(info, sizeof(info), "PSRAM 容量  %u KiB", (unsigned)(profile.ram_external / 1024));
+    }
     aster_ui_update_label(system_memory_label, info, m.body_font);
     system_memory_sample = aster_os_uptime_ms();
 }
