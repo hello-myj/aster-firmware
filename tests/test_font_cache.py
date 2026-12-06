@@ -265,7 +265,7 @@ int main(void) {
     def test_large_complete_font_passes_streaming_file_size_gate(self):
         s = (ROOT / 'systems/zephyr/services/aster_file_svc.c').read_text()
         define = re.search(r'^#define FSVC_MAX_FILE.*$', s, re.M)[0]
-        a = s.index('static void do_put(')
+        a = s.index('static void receive_file(')
         b = s.index('\n\tchar tmp[192];', a)
         gate = (
             s[a:b].replace('{\n', '{\n (void)dev;(void)path;(void)want_crc;(void)off;\n', 1)
@@ -288,9 +288,9 @@ static int aster_storage_mounted(void) {return 0;}
             + gate
             + r'''
 int main(void) {
- do_put(NULL,"font",19586836,0,0);assert(verdict==-ENODEV);
- do_put(NULL,"font",27776000,0,0);assert(verdict==-ENODEV);
- do_put(NULL,"font",FSVC_MAX_FILE+1,0,0);assert(verdict==-EFBIG);
+ receive_file(NULL,"font",19586836,0,0);assert(verdict==-ENODEV);
+ receive_file(NULL,"font",27776000,0,0);assert(verdict==-ENODEV);
+ receive_file(NULL,"font",FSVC_MAX_FILE+1,0,0);assert(verdict==-EFBIG);
  return 0;
 }
 '''
