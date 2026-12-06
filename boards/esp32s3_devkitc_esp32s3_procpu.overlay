@@ -440,7 +440,7 @@
 		status = "okay";
 		pinctrl-0 = <&sdhc0_default>;
 		pinctrl-names = "default";
-		max-bus-freq = <DT_FREQ_M(10)>;
+		max-bus-freq = <DT_FREQ_M(20)>;
 		bus-width = <1>;
 
 		mmc {

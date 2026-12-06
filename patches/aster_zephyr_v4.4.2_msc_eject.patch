@@ -1,0 +1,55 @@
+diff --git a/include/zephyr/usb/class/usbd_msc.h b/include/zephyr/usb/class/usbd_msc.h
+index 66e741f17dd..9b6fb7f1643 100644
+--- a/include/zephyr/usb/class/usbd_msc.h
++++ b/include/zephyr/usb/class/usbd_msc.h
+@@ -57,4 +57,10 @@ struct usbd_msc_lun {
+  * @}
+  */
+ 
++/**
++ * Optional application hook after the host requests a synchronized eject.
++ * Called on the MSC thread; implementations must return without blocking.
++ */
++void usbd_msc_media_ejected(const char *disk);
++
+ #endif /* ZEPHYR_INCLUDE_USB_CLASS_USBD_MSC_H_ */
+diff --git a/subsys/usb/device_next/class/usbd_msc_scsi.c b/subsys/usb/device_next/class/usbd_msc_scsi.c
+index ad88b08af2a..9d87c3af5d5 100644
+--- a/subsys/usb/device_next/class/usbd_msc_scsi.c
++++ b/subsys/usb/device_next/class/usbd_msc_scsi.c
+@@ -8,6 +8,7 @@
+ #include <zephyr/storage/disk_access.h>
+ #include <zephyr/sys/byteorder.h>
+ #include <zephyr/usb/usbd.h>
++#include <zephyr/usb/class/usbd_msc.h>
+ 
+ #include "usbd_msc_scsi.h"
+ 
+@@ -606,6 +607,11 @@ SCSI_CMD_HANDLER(MODE_SENSE_6)
+ 	return good(ctx, length);
+ }
+ 
++__weak void usbd_msc_media_ejected(const char *disk)
++{
++	ARG_UNUSED(disk);
++}
++
+ /* SBC-4 5.31 START STOP UNIT command */
+ SCSI_CMD_HANDLER(START_STOP_UNIT)
+ {
+@@ -630,7 +636,15 @@ SCSI_CMD_HANDLER(START_STOP_UNIT)
+ 		return illegal_request(ctx, MEDIUM_REMOVAL_PREVENTED);
+ 	}
+ 
++	bool ejected = !medium_loaded && ctx->medium_loaded;
++
++	if (ejected && disk_access_ioctl(ctx->disk, DISK_IOCTL_CTRL_SYNC, NULL)) {
++		return medium_error(ctx, WRITE_ERROR);
++	}
+ 	ctx->medium_loaded = medium_loaded;
++	if (ejected) {
++		usbd_msc_media_ejected(ctx->disk);
++	}
+ 	return good(ctx, 0);
+ }
+ 

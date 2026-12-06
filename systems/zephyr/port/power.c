@@ -5,6 +5,11 @@
 #include "aster_device.h"
 #include "aster_storage.h"
 #include "aster_runtime.h"
+#if CONFIG_ASTER_USB_SD_READER
+#include "aster_app_mgr.h"
+#include "font_sd.h"
+#include "usb_storage.h"
+#endif
 #include <zephyr/sys/reboot.h>
 #include <errno.h>
 
@@ -13,6 +18,10 @@ static int caps(void *ctx, aster_power_caps_t *out)
     int r = aster_power_device_base.caps(ctx, out);
     if (!r)
         out->modes |= ASTER_POWER_RESTART;
+#if CONFIG_ASTER_USB_SD_READER
+    if (!r)
+        out->modes |= ASTER_POWER_USB_STORAGE;
+#endif
     return r;
 }
 
@@ -46,7 +55,17 @@ static void ui(void *ctx, const aster_power_request_t *r, unsigned stage, int re
 {
     (void)ctx;
 #if CONFIG_ASTER_LVGL
+#if CONFIG_ASTER_USB_SD_READER
+    if (stage == 4 && r->mode == ASTER_POWER_USB_STORAGE && aster_storage_mounted()) {
+        aster_app_mgr_scan();
+        aster_font_sd_reload();
+    }
+#endif
     aster_power_ui_update(r, stage, result);
+#if CONFIG_ASTER_USB_SD_READER
+    if (stage == 0 && r->mode == ASTER_POWER_USB_STORAGE)
+        aster_font_sd_cache_drop();
+#endif
 #else
     (void)r;
     (void)stage;
@@ -76,7 +95,11 @@ void aster_zephyr_power_register(void)
                                              .name = "zephyr-system",
                                              .caps = caps,
                                              .screen = screen,
-                                             .restart = restart};
+                                             .restart = restart,
+#if CONFIG_ASTER_USB_SD_READER
+                                             .usb_storage = aster_zephyr_usb_storage,
+#endif
+    };
     static const aster_power_session_ops_t callbacks = {
         .audio = audio, .storage = storage, .ui = ui};
     static aster_power_session_t session = {.ops = &callbacks};

@@ -15,6 +15,16 @@ Never baseline on `main`: the SPI driver's busy-wait loop and
 the HAL API it calls are exactly what upstream churns, so a moving
 baseline means re-validating the display pipeline on every pull.
 
+## aster_zephyr_v4.4.2_msc_eject.patch
+
+Apply this patch to the Zephyr tree for LCKFB's USB SD reader. The MSC class
+flushes the disk when the PC ejects it and notifies Aster so the power session
+can disconnect USB and remount the SD card locally.
+
+```sh
+git -C zephyr apply /path/to/aster-firmware/patches/aster_zephyr_v4.4.2_msc_eject.patch
+```
+
 ## aster_zephyr_v4.4.2.patch
 
 One patch, eleven files, six changes: three features behind default-n

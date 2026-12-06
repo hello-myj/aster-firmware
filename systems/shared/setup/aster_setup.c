@@ -39,6 +39,9 @@ static bool started, begin_command, retry_command, credentials_command;
 static bool repair_command, forced_boot;
 static bool source_boot, configured_source;
 static bool format_command, format_boot;
+#if defined(CONFIG_ASTER_USB_SD_READER)
+static bool offline_command;
+#endif
 static aster_setup_snapshot snapshot;
 static aster_setup_credentials_t pending;
 static uint64_t began;
@@ -158,6 +161,18 @@ int aster_setup_repair_source(const char *url)
     return rc;
 }
 
+#if defined(CONFIG_ASTER_USB_SD_READER)
+int aster_setup_finish_offline(void)
+{
+    k_mutex_lock(&lock, K_FOREVER);
+    int rc = started && snapshot.state.phase == ASTER_SETUP_WELCOME ? 0 : -EBUSY;
+    if (!rc)
+        offline_command = true;
+    k_mutex_unlock(&lock);
+    return rc;
+}
+#endif
+
 bool aster_setup_format_pending(void)
 {
     k_mutex_lock(&lock, K_FOREVER);
@@ -250,6 +265,37 @@ static bool healthy(void)
         return false;
     return resources_complete();
 }
+
+#if defined(CONFIG_ASTER_USB_SD_READER)
+static bool wait_for_welcome(void)
+{
+    for (;;) {
+        /* The welcome screen is idle. Let USB take exclusive ownership of
+         * the card, and reacquire the lease before any setup I/O resumes. */
+        aster_power_activity_end();
+        bool offline, begin;
+        do {
+            offline = consume(&offline_command);
+            begin = consume(&begin_command);
+            if (!offline && !begin)
+                k_msleep(100);
+        } while (!offline && !begin);
+        while (aster_power_activity_begin())
+            k_msleep(100);
+        if (!offline)
+            return false;
+        int rc = resources_complete() ? aster_kv_delete("aster.setup", "pending") : -ENOEXEC;
+        if (!rc) {
+            phase(ASTER_SETUP_DONE);
+            return true;
+        }
+        k_mutex_lock(&lock, K_FOREVER);
+        snapshot.state.error = rc;
+        k_mutex_unlock(&lock);
+        LOG_ERR("offline setup incomplete: %d", rc);
+    }
+}
+#endif
 
 static const char *str(context *c, const char *key)
 {
@@ -859,8 +905,15 @@ static void worker_impl(void *a, void *b, void *d)
                 goto failed;
             }
             phase(ASTER_SETUP_WELCOME);
+#if defined(CONFIG_ASTER_USB_SD_READER)
+            if (wait_for_welcome()) {
+                aster_psram_free(c);
+                return;
+            }
+#else
             while (!consume(&begin_command))
                 k_msleep(100);
+#endif
             welcome = false;
         }
         rc = provision();

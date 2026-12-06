@@ -1,4 +1,7 @@
 #include "aster_power.h"
+#if CONFIG_ASTER_USB_SD_READER
+#include "../port/usb_storage.h"
+#endif
 #include <zephyr/sys/util.h>
 /* SPDX-License-Identifier: MIT
  * `aster` shell: system info, app install/list/start/stop/..., log.
@@ -975,7 +978,11 @@ static int cmd_fs_mount(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	err = aster_storage_init();
+	err = aster_power_activity_begin();
+	if (!err) {
+		err = aster_storage_init();
+		aster_power_activity_end();
+	}
 	shell_print(sh, err ? "mount failed %d" : "mounted", err);
 	return 0;
 }
@@ -1011,6 +1018,16 @@ static int cmd_sys_setup_status(const struct shell *sh, size_t argc, char **argv
 	return 0;
 }
 
+#if CONFIG_ASTER_USB_SD_READER
+static int cmd_sys_setup_offline(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(sh);
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	return aster_setup_finish_offline();
+}
+#endif
+
 static int cmd_sd_format(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc != 2 || strcmp(argv[1], "--confirm")) {
@@ -1043,6 +1060,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
                       cmd_sys_setup_source, 2, 0),
         SHELL_CMD_ARG(setup-status, NULL, "resource setup progress/error", cmd_sys_setup_status,
                       1, 0),
+#if CONFIG_ASTER_USB_SD_READER
+        SHELL_CMD_ARG(setup-offline, NULL, "finish setup with installed SD resources",
+                      cmd_sys_setup_offline, 1, 0),
+#endif
         /* clang-format on */
 #endif
         SHELL_CMD(info, NULL, "device profile", cmd_sys_info),
@@ -1180,6 +1201,12 @@ static int cmd_power(const struct shell *sh, size_t argc, char **argv)
 		request.mode = ASTER_POWER_RESTART;
 	else if (!strcmp(argv[1], "off"))
 		request.mode = ASTER_POWER_SHUTDOWN;
+    else if (!strcmp(argv[1], "usb"))
+        request.mode = ASTER_POWER_USB_STORAGE;
+#if CONFIG_ASTER_USB_SD_READER
+    else if (!strcmp(argv[1], "usb-exit"))
+        return aster_zephyr_usb_storage_exit();
+#endif
 	else if (!strcmp(argv[1], "sleep")) {
 		aster_power_caps_t caps;
 		int r = aster_power_caps(&caps);
@@ -1193,7 +1220,7 @@ static int cmd_power(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
-        aster_cmds, SHELL_CMD_ARG(power, NULL, "status|restart|off|sleep", cmd_power, 2, 0),
+        aster_cmds, SHELL_CMD_ARG(power, NULL, "status|restart|off|sleep|usb|usb-exit", cmd_power, 2, 0),
         SHELL_CMD_ARG(port, NULL, "selftest: platform adapter contract", cmd_port, 2, 0),
 #if defined(CONFIG_ASTER_FIRST_BOOT)
         SHELL_CMD(sd, &sub_sd, "explicit SD maintenance", NULL),

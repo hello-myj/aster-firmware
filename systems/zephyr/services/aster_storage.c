@@ -285,6 +285,8 @@ int aster_storage_init(void)
 #else
 	int err;
 
+	if (power_suspended)
+		return -EBUSY;
 	if (mounted) {
 		return 0;
 	}

@@ -11,4 +11,4 @@ class SetupShellNames(unittest.TestCase):
         table = source.split('sub_sys,', 1)[1].split('SHELL_SUBCMD_SET_END', 1)[0]
         names = re.findall(r'SHELL_CMD(?:_ARG)?\(\s*([^,]+?)\s*,', table)
         self.assertCountEqual([name for name in names if name.startswith('setup')],
-                              ['setup', 'setup-source', 'setup-status'])
+                              ['setup', 'setup-source', 'setup-status', 'setup-offline'])

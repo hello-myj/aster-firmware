@@ -19,6 +19,8 @@ void aster_setup_retry(void);
 int aster_setup_repair(void);
 /* Maintenance: verify/download from a new source using the saved Wi-Fi. */
 int aster_setup_repair_source(const char *url);
+/* Finish welcome setup after a verified offline resource installation. */
+int aster_setup_finish_offline(void);
 /* Trusted CLI only; the caller must require an explicit confirmation token. */
 int aster_setup_request_format(void);
 bool aster_setup_format_pending(void);

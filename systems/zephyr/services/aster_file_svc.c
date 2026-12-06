@@ -13,6 +13,7 @@
 #include "aster_storage.h"
 #include "aster_mem.h"
 #include "aster_deploy.h"
+#include "aster_power.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -311,8 +312,8 @@ static void publish_part(const char *tmp, const char *path, uint32_t len)
  *   mid:   "ACK <cum>"        after each chunk; "RESUME <n>" on stall/EIO
  *   done:  "OK" | "ERR retry" | "ERR <code>"
  */
-static void do_put(const struct device *dev, const char *path, uint32_t len, uint32_t want_crc,
-                   uint32_t off)
+static void receive_file(const struct device *dev, const char *path, uint32_t len, uint32_t want_crc,
+                         uint32_t off)
 {
 	if (len == 0 || len > FSVC_MAX_FILE) {
 		cdc_reply("ERR %d", -EFBIG);
@@ -418,6 +419,18 @@ static void do_put(const struct device *dev, const char *path, uint32_t len, uin
 		(void)fs_unlink(path); /* replace existing (fresh push wins) */
 	}
 	publish_part(tmp, path, len);
+}
+
+static void do_put(const struct device *dev, const char *path, uint32_t len, uint32_t want_crc,
+                   uint32_t off)
+{
+	int err = aster_power_activity_begin();
+	if (err) {
+		cdc_reply("ERR %d", err);
+		return;
+	}
+	receive_file(dev, path, len, want_crc, off);
+	aster_power_activity_end();
 }
 
 static void fsvc_reap(struct k_work *work)

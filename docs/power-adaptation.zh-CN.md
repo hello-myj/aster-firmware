@@ -97,7 +97,7 @@ https://github.com/lewisxhe/XPowersLib/blob/master/src/XPowersAXP2101.hpp
 
 - ESP-IDF 和 Zephyr 均复用公共邮箱、任务门控、准备/恢复流程及 UI，仅提供各自调度、音频、网络和存储方法。
 - 鱼鹰光电 P4C5：重启，触摸熄屏唤醒；未宣称已适配 MIPI 显示恢复后的 CPU 休眠。
-- 立创 ESP32-S3 实战派：重启，触摸熄屏唤醒；未声明软件切断电源或 CPU 休眠。
+- 立创 ESP32-S3 实战派：重启、触摸熄屏唤醒、原生 USB 读卡器；未声明软件切断电源或 CPU 休眠。
 - FAKE POD NANO PRO：浅休眠后端已接入触摸 IRQ GPIO45、底部按键 GPIO61 和定时器，实机恢复尚未通过。默认关闭 ASTER_FAKEPOD_EXPERIMENTAL_LIGHT_SLEEP，不发布浅休眠能力或显示对应按钮，CLI 同样拒绝休眠；既有熄屏不受影响。软件关机只写 AXP2101 的软件关机位，不改变稳压/充电参数；关机后由上方 PMIC 电源键重新开机。
 - ESP32-S31 的 RTC GPIO 只有 0..7；本板触摸/按键不在其中，因此不把浅休眠唤醒能力误报为深休眠支持。
 
@@ -112,9 +112,15 @@ FAKE POD NANO PRO 的构建选项 `CONFIG_ASTER_FAKEPOD_USB_STORAGE` 默认关�
 
 鱼鹰光电 P4C5（ST7102）的 `CONFIG_ASTER_OSPTEK_USB_STORAGE` 默认开启，可以在 menuconfig 关闭。用数据线将电脑接到原生 USB Type-C，CH343 下载口可同时保留。FAKE POD 使用同一个 Type-C，若只识别到串口，翻转设备端插头即可。
 
-启用后，桌面下拉设置出现“USB 读卡器”，ESP-IDF 也可用 `aster power usb`。SD 卡以 USB 大容量存储设备出现，可把 MP3、WAV 或 FLAC 文件放入根目录的 `music` 文件夹。
+立创 ESP32-S3 实战派的显示配置启用 `CONFIG_ASTER_USB_SD_READER`。进入读卡器后，原生 USB Type-C 口从 USB Serial/JTAG 重新枚举为 SD 读卡器。独立的 CH340 串口仍可用，结束读卡后原生 USB 恢复串口功能。SD 卡使用单线 SDMMC，板级时钟上限为 20 MHz。Zephyr 工作区需应用 [MSC 弹出补丁](../patches/README.md#aster_zephyr_v442_msc_ejectpatch) 以接收主机的介质弹出通知。
+
+启用后，桌面下拉设置出现“USB 读卡器”，也可用 `aster power usb`。SD 卡以 USB 大容量存储设备出现，可把 MP3、WAV 或 FLAC 文件放入根目录的 `music` 文件夹。
 
 连接前，系统退出当前应用、停止音频、等待读写任务结束并卸载 SD。USB 会话内由电脑独占 SD，设备显示操作提示。电脑安全弹出后会话自动结束，可拔线。若操作系统只停用设备、没有发送弹出命令，安全弹出后拔线也会结束会话。回到桌面后可重新打开曲库。
+
+立创 S3 如果在电脑确认安全弹出后仍停留在读卡器界面，可通过独立的 CH340 串口执行 `aster power usb-exit` 返回桌面。退出后系统重新挂载 SD 并刷新应用和字体。
+
+立创 S3 在首次开机的欢迎页也可以用 `aster power usb`。在电脑上将 `tools/resources.py` 生成的 SD 资源复制到卡根目录，并把对应的 Xtensa 商店包放在 `aster/install/` 下。安全弹出后，在 CH340 串口运行 `aster app install /SD:/aster/install/aster.store.ast` 和 `aster sys setup-offline`。系统验证十套字体及兼容的商店后完成初始化。
 
 其他板可在各自的电源适配器声明 `ASTER_POWER_USB_STORAGE`，并提供 `usb_storage` 回调。回调运行期间 SD 已由系统卸载，返回时要确保 USB I/O 已结束、USB 已释放，系统再挂载 SD。仅有 USB 串口的设备不声明此能力。
 

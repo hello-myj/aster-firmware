@@ -8,6 +8,14 @@ config ASTER
 	bool "ASTER dynamic application platform"
 	default y
 
+config ASTER_USB_SD_READER
+	bool "USB SD card reader"
+	depends on ASTER_HW_LCKFB_S3 && ASTER_LAUNCHER_NATIVE && DISK_DRIVER_SDMMC
+	depends on USBD_MSC_CLASS
+	help
+	  Switch the LCKFB native USB port to mass storage while the SD card
+	  is unmounted by the shared system power session.
+
 config ASTER_NET
 	bool "Bounded asynchronous IPv4 transport service"
 	depends on NET_SOCKETS && DNS_RESOLVER && NET_TCP
