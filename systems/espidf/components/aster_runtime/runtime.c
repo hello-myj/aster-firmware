@@ -14,6 +14,7 @@
 #include "graphics.h"
 #include "timers.h"
 #ifdef ESP_PLATFORM
+#include "aster_app_memory.h"
 #include "aster_pkg.h"
 #include "aster_sig.h"
 #include "aster_app_mgr.h"
@@ -552,9 +553,9 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
     bool aot_image = wasm_size >= 4 && !memcmp(wasm_bytes, "\0aot", 4);
     int result = aot_image ? ASTER_EABI : 1;
     InstantiationArgs options = {.default_stack_size = 65536,
-                                 .host_managed_heap_size = 1024 * 1024,
-                                 .max_memory_pages = 128};
+                                 .host_managed_heap_size = 1024 * 1024};
 #ifdef ESP_PLATFORM
+    uint32_t requested_initial = 0, requested_maximum = 0;
     aster_app_rec_t record;
     if (id && aster_app_mgr_find_snapshot(id, &record)) {
         if (record.mem_stack)
@@ -567,33 +568,75 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         if (record.mem_heap > 1024 * 1024)
             options.host_managed_heap_size =
                 record.mem_heap > 2 * 1024 * 1024 ? 2 * 1024 * 1024 : record.mem_heap;
-        if (record.mem_max) {
-            if (record.mem_max < 65536 || record.mem_max > 16 * 1024 * 1024) {
-                fprintf(stderr, "invalid application memory budget\n");
-                goto init_failed;
-            }
-            options.max_memory_pages = record.mem_max / 65536;
-        }
-        uint32_t budget = options.max_memory_pages * 65536;
-        uint32_t initial = record.mem_initial ? record.mem_initial : 65536;
-        if (initial > budget) {
-            fprintf(stderr, "application initial memory exceeds budget\n");
-            goto init_failed;
-        }
-        if (options.host_managed_heap_size > budget - initial)
-            options.host_managed_heap_size = budget - initial;
+        requested_initial = record.mem_initial;
+        requested_maximum = record.mem_max;
     }
 #endif
-    extern bool aster_idf_aot_interruptible(const uint8_t *, size_t);
-    bool profile_ok = !aot_image || aster_idf_aot_interruptible(wasm_bytes, wasm_size);
+    uint32_t module_initial = 0, module_maximum = 0;
+    bool shared = false;
+    extern bool aster_idf_aot_interruptible(const uint8_t *, size_t, uint32_t *, uint32_t *, bool *);
+    bool profile_ok = !aot_image || aster_idf_aot_interruptible(wasm_bytes, wasm_size,
+                                                               &module_initial, &module_maximum, &shared);
     if (!profile_ok)
         snprintf(error, sizeof(error),
                  "AOT requires the bounded interruptible profile; rebuild with tools/p4_aot.py");
-    wasm_module_t module =
-        profile_ok ? wasm_runtime_load(wasm_bytes, wasm_size, error, sizeof(error)) : NULL;
-    wasm_module_inst_t instance =
-        module ? wasm_runtime_instantiate_ex(module, &options, error, sizeof(error)) : NULL;
-    wasm_exec_env_t env = instance ? wasm_runtime_create_exec_env(instance, 65536) : NULL;
+    LoadArgs load_args = {0};
+#ifdef ESP_PLATFORM
+    load_args.wasm_binary_freeable = profile_ok && aot_image &&
+                                    !wasm_runtime_is_xip_file(wasm_bytes, wasm_size);
+#endif
+    wasm_module_t module = profile_ok
+        ? wasm_runtime_load_ex(wasm_bytes, wasm_size, &load_args, error, sizeof(error)) : NULL;
+    wasm_module_inst_t instance = NULL;
+    wasm_exec_env_t env = NULL;
+#ifdef ESP_PLATFORM
+    if (module && load_args.wasm_binary_freeable &&
+        wasm_runtime_is_underlying_binary_freeable(module)) {
+        free(bytes);
+        bytes = NULL;
+    }
+    size_t psram_before = 0;
+    if (module) {
+        const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+        psram_before = heap_caps_get_free_size(caps);
+        uint32_t budget = aster_app_memory_budget(heap_caps_get_largest_free_block(caps),
+                                                  requested_maximum);
+        uint32_t initial = requested_initial > module_initial ? requested_initial : module_initial;
+        if (budget < ASTER_WASM_PAGE_SIZE || initial > budget) {
+            fprintf(stderr, "APP PSRAM insufficient: initial=%u largest=%u\n",
+                    (unsigned)initial, (unsigned)budget);
+            result = ASTER_ENOMEM;
+            goto cleanup;
+        }
+        /* WAMR can append its managed heap to the module memory. On a growable
+         * memory it may use an extra page to align the heap base. */
+        uint32_t available_for_heap = budget - initial;
+        uint32_t heap_alignment = module_initial == module_maximum ? 0 : ASTER_WASM_PAGE_SIZE;
+        available_for_heap = available_for_heap > heap_alignment
+                            ? available_for_heap - heap_alignment : 0;
+        if (options.host_managed_heap_size > available_for_heap)
+            options.host_managed_heap_size = available_for_heap;
+        /* Legacy shared AOT reserves its effective maximum in one operation.
+         * Private memory reserves only its initial pages and checks at growth. */
+        uint32_t ceiling = shared ? budget : requested_maximum;
+        options.max_memory_pages = ceiling / ASTER_WASM_PAGE_SIZE;
+        if (options.max_memory_pages && heap_alignment && options.host_managed_heap_size)
+            options.max_memory_pages -= 1 + (options.host_managed_heap_size +
+                                   ASTER_WASM_PAGE_SIZE - 1) / ASTER_WASM_PAGE_SIZE;
+        printf("APP PSRAM: mode=%s initial=%u available=%u max_pages=%u host_heap=%u\n",
+               shared ? "shared" : "on-demand", (unsigned)initial,
+               (unsigned)budget, (unsigned)options.max_memory_pages,
+               (unsigned)options.host_managed_heap_size);
+    }
+#endif
+    instance = module ? wasm_runtime_instantiate_ex(module, &options, error, sizeof(error)) : NULL;
+#ifdef ESP_PLATFORM
+    if (instance)
+        printf("APP PSRAM instantiate: free_before=%u free_after=%u\n",
+               (unsigned)psram_before,
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#endif
+    env = instance ? wasm_runtime_create_exec_env(instance, 65536) : NULL;
     if (!env) {
         fprintf(stderr, "runtime: %s\n", error);
         goto cleanup;
@@ -808,13 +851,6 @@ cleanup:
     wasm_runtime_destroy();
     free(bytes);
     return result;
-#ifdef ESP_PLATFORM
-init_failed:
-    aster_idf_files_cleanup();
-    wasm_runtime_destroy();
-    free(bytes);
-    return 2;
-#endif
 }
 
 int aster_idf_run_wasm(const char *path)

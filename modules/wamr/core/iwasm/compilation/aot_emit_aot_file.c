@@ -4497,6 +4497,8 @@ aot_obj_data_create(AOTCompContext *comp_ctx)
     }
     if (comp_ctx->enable_thread_mgr) {
         obj_data->target_info.feature_flags |= WASM_FEATURE_MULTI_THREAD;
+        /* Aster can poll the watchdog with ordinary, growable memory. */
+        obj_data->target_info.feature_flags |= ((uint64)1 << 63);
     }
     if (comp_ctx->enable_ref_types) {
         obj_data->target_info.feature_flags |= WASM_FEATURE_REF_TYPES;

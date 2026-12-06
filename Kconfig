@@ -115,9 +115,12 @@ config ASTER_WAMR
 	depends on ASTER
 
 config ASTER_WAMR_HEAP_SIZE
-	int "WAMR runtime pool size (wasm modules/instances/linear memory) in bytes"
+	int "Deprecated WAMR memory setting (ignored)"
 	default 1048576
 	depends on ASTER_WAMR
+	help
+	  Retained for older configuration fragments. Applications and system
+	  services now allocate from the shared heap.
 
 config ASTER_AOT
 	bool "Enable AOT module loading (apps must ship a matching app.aot)"

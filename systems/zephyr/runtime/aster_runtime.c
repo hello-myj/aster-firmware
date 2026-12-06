@@ -10,6 +10,7 @@
 #include "aster_watchdog.h"
 #include "aster_native.h"
 #include "aster_mem.h"
+#include "aster_app_memory.h"
 #include "aster_storage.h"
 #include "aster_sysinfo.h"
 #include "aster_logring.h"
@@ -45,22 +46,6 @@
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
 LOG_MODULE_REGISTER(aster_rt, LOG_LEVEL_INF);
-
-/* Upper bound on one guest's linear memory, not a block reserved at boot.
- * The live ceiling is the smaller of this and the largest free external
- * block minus ASTER_WAMR_RESERVE. That remainder is the two panel fronts
- * a canvas allocates later (one frame each) plus a little heap-header
- * slack. A screenshot does not add to it: the grab compresses into a
- * temporary block, and if that allocation fails it streams the frame
- * already on the glass. */
-#if DT_HAS_CHOSEN(zephyr_display)
-#define ASTER_WAMR_FRAME_BYTES \
-	(DT_PROP(DT_CHOSEN(zephyr_display), width) * DT_PROP(DT_CHOSEN(zephyr_display), height) * \
-	 2u)
-#else
-#define ASTER_WAMR_FRAME_BYTES (240u * 320u * 2u)
-#endif
-#define ASTER_WAMR_RESERVE (2u * ASTER_WAMR_FRAME_BYTES + 4096u)
 
 /* Prefix kept in front of every WAMR allocation so realloc can copy the
  * old size. 16 bytes so the payload stays aligned with aster_psram_alloc. */
@@ -125,7 +110,9 @@ static void *wamr_realloc(void *ptr, unsigned int size)
 static size_t wamr_largest_free(void)
 {
 	size_t lo = 0;
-	size_t hi = 8u * 1024u * 1024u;
+	aster_psram_geom_t geometry;
+	size_t hi = aster_psram_geom_get(&geometry) ? geometry.heap : CONFIG_ASTER_RAM_EXTERNAL;
+	hi += ASTER_WASM_PAGE_SIZE;
 
 	while (hi - lo > 65536u) {
 		size_t mid = ((lo + hi) / 2u) & ~(size_t)65535u;
@@ -143,18 +130,6 @@ static size_t wamr_largest_free(void)
 		}
 	}
 	return lo;
-}
-
-static uint32_t wamr_guest_pages(void)
-{
-	size_t hole = wamr_largest_free();
-	size_t budget = hole > ASTER_WAMR_RESERVE ? hole - ASTER_WAMR_RESERVE : 0;
-	size_t cap = CONFIG_ASTER_WAMR_HEAP_SIZE;
-
-	if (budget > cap) {
-		budget = cap;
-	}
-	return (uint32_t)(budget / 65536u);
 }
 
 static bool runtime_inited;
@@ -359,8 +334,8 @@ int aster_runtime_init(void)
 
 	uint32_t vmaj, vmin, vpat;
 	wasm_runtime_get_version(&vmaj, &vmin, &vpat);
-	LOG_INF("ASTER runtime ready (ABI %u.%u, guest cap %d KB, WAMR %u.%u.%u)", ASTER_ABI_MAJOR,
-	        ASTER_ABI_MINOR, CONFIG_ASTER_WAMR_HEAP_SIZE / 1024, vmaj, vmin, vpat);
+	LOG_INF("ASTER runtime ready (ABI %u.%u, shared PSRAM allocator, WAMR %u.%u.%u)",
+	        ASTER_ABI_MAJOR, ASTER_ABI_MINOR, vmaj, vmin, vpat);
 	return 0;
 }
 
@@ -404,9 +379,9 @@ static int load_image(const char *path, uint8_t **out, size_t *out_len, uint32_t
 	    (size_t)st.size > linear_initial / 4u &&
 	    get_package_type(header, prefix) == Wasm_Module_AoT &&
 	    !wasm_runtime_is_xip_file(header, prefix)) {
-		size_t staging = (size_t)linear_initial + ASTER_WAMR_RESERVE + 65536u;
-		if (staging <= CONFIG_ASTER_WAMR_HEAP_SIZE && staging > allocation)
-			allocation = staging;
+		uint64_t staging = (uint64_t)linear_initial + ASTER_WASM_PAGE_SIZE;
+		if (staging <= CONFIG_ASTER_RAM_EXTERNAL && staging > allocation)
+			allocation = (size_t)staging;
 	}
 	uint8_t *b = aster_psram_alloc(allocation);
 	if (!b && allocation > (size_t)st.size) {
@@ -483,20 +458,22 @@ static int ctx_load(aster_app_ctx_t *ctx, const aster_app_rec_t *rec)
 
 	uint32_t stack_size = rec->mem_stack ? rec->mem_stack : 65536;
 	uint32_t heap_size = rec->mem_heap ? rec->mem_heap : 262144;
-	uint32_t pages = wamr_guest_pages();
-	uint32_t budget = pages * 65536u;
+	size_t hole = wamr_largest_free();
+	uint32_t budget = aster_app_memory_budget(hole, rec->mem_max);
+	uint32_t minimum = rec->mem_initial ? rec->mem_initial : ASTER_WASM_PAGE_SIZE;
+	if (budget < minimum || budget < ASTER_WASM_PAGE_SIZE) {
+		LOG_ERR("APP PSRAM insufficient: initial=%u available=%u", minimum, budget);
+		return -ENOMEM;
+	}
+	uint32_t pages = rec->mem_max / ASTER_WASM_PAGE_SIZE;
 	InstantiationArgs iargs = {0};
 
 	if (stack_size > 512 * 1024) {
 		stack_size = 512 * 1024;
 	}
-	if (heap_size > CONFIG_ASTER_WAMR_HEAP_SIZE) {
-		heap_size = CONFIG_ASTER_WAMR_HEAP_SIZE;
-	}
-	/* Host heap lives inside the linear memory this cap bounds. Leave one
-	 * page for the module's own initial memory when the hole is tight. */
-	if (budget > 65536u && heap_size + 65536u > budget) {
-		heap_size = budget - 65536u;
+	/* Bound the startup heap by what the shared allocator can supply. */
+	if (heap_size > budget - minimum) {
+		heap_size = budget - minimum;
 	}
 	iargs.default_stack_size = stack_size;
 	iargs.host_managed_heap_size = heap_size;

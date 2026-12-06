@@ -11,6 +11,7 @@
 
 #include <llvm-c/Core.h>
 #include <llvm-c/Support.h>
+#include <llvm/Config/llvm-config.h>
 
 #if BH_HAS_DLFCN
 #include <dlfcn.h>
@@ -696,9 +697,7 @@ main(int argc, char *argv[])
             return 0;
         }
         else if (!strcmp(argv[0], "--llvm-version")) {
-            unsigned major, minor, patch;
-            LLVMGetVersion(&major, &minor, &patch);
-            printf("LLVM %u.%u.%u\n", major, minor, patch);
+            printf("LLVM %s\n", LLVM_VERSION_STRING);
             return 0;
         }
         else

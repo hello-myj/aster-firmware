@@ -9,7 +9,7 @@ idf_component_register(SRCS ${ASTER_COMMON_POWER_UI} "ui.c" "platform.c" "wifi.c
     ${ASTER_COMMON_NETWORK_PORT} "../../../shared/port/network.c"
     "../../../../platform/esp32s3/touch_ui.c" "${UI}/gesture.c" "${UI}/qpanel.c" "${UI}/wifi_settings.c" "${UI}/ui_splash.c"
     INCLUDE_DIRS "." "${UI}/launcher" "../../../../platform/esp32s3"
-    REQUIRES aster_runtime aster_render aster_audio aster_connectivity esp_driver_ledc)
+    REQUIRES aster_runtime aster_render aster_audio aster_connectivity esp_driver_ledc esp_app_format heap)
 include(${CMAKE_CURRENT_LIST_DIR}/../../board.cmake)
 if(ASTER_BOARD_RASTER_ADAPTER)
     include("${ASTER_BOARD_RASTER_ADAPTER}")

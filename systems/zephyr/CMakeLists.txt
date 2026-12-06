@@ -8,6 +8,12 @@ target_sources(app PRIVATE ${ASTER_COMMON_ROOT}/audio/aster_player_service.c)
 target_sources(app PRIVATE ${ASTER_COMMON_DEPLOY})
 target_sources(app PRIVATE ${ASTER_COMMON_NETWORK_PORT} ${ASTER_ROOT}/systems/shared/port/network.c)
 target_compile_definitions(app PRIVATE ASTER_DIRTY_CAP=${CONFIG_ASTER_GFX_DIRTY_REGIONS})
+execute_process(COMMAND git describe --always --tags --dirty --match "firmware-v*"
+    WORKING_DIRECTORY "${ASTER_ROOT}"
+    OUTPUT_VARIABLE ASTER_BUILD_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(ASTER_BUILD_VERSION)
+  target_compile_definitions(app PRIVATE "ASTER_BUILD_VERSION=\"${ASTER_BUILD_VERSION}\"")
+endif()
 add_subdirectory(core)
 add_subdirectory(services)
 add_subdirectory(shell)

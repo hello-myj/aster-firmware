@@ -98,7 +98,8 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
     link = [arg for arg in command if arg != str(out / "main.c")]
     link = [str(out / "ui-runner") if arg == str(out / "runner") else arg for arg in link]
     subprocess.run(link + objects, check=True)
-    compiler = ROOT.parent / "aster-sdk/toolchain/wasi-sdk-24.0-x86_64-linux/bin/clang-18"
+    compiler = Path(os.environ.get("WASI_CC") or
+                    str(ROOT.parent / "aster-sdk/toolchain/wasi-sdk-24.0-x86_64-linux/bin/clang-18"))
     guest = out / "ui-guest.wasm"
     with tempfile.TemporaryDirectory(prefix="aster-ui-linker-") as directory:
         linker = Path(directory) / "wasm-ld"

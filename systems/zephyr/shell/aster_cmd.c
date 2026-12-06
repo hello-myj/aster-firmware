@@ -292,8 +292,7 @@ static int cmd_sys_mem(const struct shell *sh, size_t argc, char **argv)
 	aster_system_info_t i;
 
 	aster_sysinfo_get(&i);
-	shell_print(sh, "ext ram:    %u total, wamr_cap=%u", i.ram_external,
-	            (unsigned)CONFIG_ASTER_WAMR_HEAP_SIZE);
+	shell_print(sh, "ext ram:    %u total, shared PSRAM allocator", i.ram_external);
 	{
 		/* The declared size above is a Kconfig number; this is what the
 		 * image was actually linked against. Both are printed so a port

@@ -1,0 +1,8 @@
+[app]
+id = "aster.diag.psram"
+name = "APP PSRAM probe"
+version = "1.0.0"
+aot = true
+initial_memory = 524288
+stack = 16384
+sources = ["main.c"]

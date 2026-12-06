@@ -29,6 +29,19 @@ def main():
     }
     for name, data in files.items():
         (out / name).write_text(("#pragma once\n" if name.endswith(".h") else "") + data)
+    with (out / "esp_heap_caps.h").open("a") as header:
+        header.write("""#define MALLOC_CAP_INTERNAL 4
+static inline size_t heap_caps_get_free_size(int caps) {return caps&4 ? 256*1024u : 30*1024*1024u;}
+static inline size_t heap_caps_get_total_size(int caps) {return caps&4 ? 512*1024u : 32*1024*1024u;}
+static inline size_t heap_caps_get_largest_free_block(int caps) {return heap_caps_get_free_size(caps);}
+""")
+    (out / "esp_app_desc.h").write_text("""#pragma once
+typedef struct {const char *version, *date, *time;} esp_app_desc_t;
+static inline const esp_app_desc_t *esp_app_get_description(void) {
+    static const esp_app_desc_t info={"test-build", "Dec 06 2026", "10:11:12"};
+    return &info;
+}
+""")
     component = ROOT / "systems/espidf/components/aster_runtime"
     compile_command = [
         "cc",
@@ -384,7 +397,7 @@ def main():
     subprocess.run([str(out / "multitouch-runner"), str(multi_wasm)], check=True, timeout=8)
     # Native-host AOT exercises the same loader/bridges/termination contract.
     # The separately generated RISC-V image is cross-compiled, never host-run.
-    wamrc = ROOT.parent / "aster-sdk/toolchain/wamrc"
+    wamrc = Path(os.environ.get("ASTER_WAMRC") or str(ROOT.parent / "aster-sdk/toolchain/wamrc"))
     if wamrc.is_file():
         for source in (wasm, stop_wasm, pause_wasm, multi_wasm):
             aot = source.with_suffix(".aot")

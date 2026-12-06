@@ -36,6 +36,8 @@ idf_component_register(
     heap
     freertos)
 
+idf_component_get_property(ASTER_WAMR_LIB wamr COMPONENT_LIB)
+target_include_directories(${ASTER_WAMR_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../port")
 target_sources(${COMPONENT_LIB} PRIVATE ${ASTER_SETUP_SERVICE_SOURCES})
 if(CONFIG_ASTER_P4_BENCHMARK_ROWS)
     target_sources(${COMPONENT_LIB} PRIVATE "bench_rows.c" "bench_bsp.c" "bench_bsp_geom.cpp")

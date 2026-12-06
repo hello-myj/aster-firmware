@@ -56,6 +56,7 @@ static void *allocated;static size_t allocated_size;static int fail,freed,calls;
 static int esp_cache_get_alignment(int caps,size_t *a){assert(caps==3);*a=64;return fail==1?-1:0;}
 static void *heap_caps_aligned_alloc(size_t a,size_t n,int caps){assert(caps==3);calls++;allocated_size=n;allocated=aligned_alloc(a,(n+a-1)&~(a-1));return allocated;}
 static void heap_caps_free(void *p){freed++;free(p);}
+static void os_munmap(void *p,size_t size){(void)size;heap_caps_free(p);}
 static int esp_mmu_vaddr_to_paddr(void *p,esp_paddr_t *pa,mmu_target_t *t){*pa=(uintptr_t)p;*t=fail==2?0:8;if(fail==3&&p!=allocated)(*pa)--;return 0;}
 static int esp_mmu_paddr_to_vaddr(esp_paddr_t p,mmu_target_t t,int kind,void **v){assert(t==8&&kind==1);*v=(void*)(p+(fail==4?16:0));return 0;}
 ''' + mapping + r'''
@@ -69,9 +70,46 @@ int main(void){
 }
 ''')
 
-    def test_defined_memory_is_bounded_shared_without_changing_source(self):
+    def test_psram_growth_keeps_alignment_data_and_original_on_failure(self):
+        path = (ROOT / "systems/espidf/port/wamr_resize.h").as_posix()
+        run_c(r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#define MALLOC_CAP_SPIRAM 1
+#define MALLOC_CAP_8BIT 2
+static _Alignas(16) uint8_t old_raw[128], new_raw[192];
+static size_t allocation;
+static int fail;
+static void *heap_caps_malloc(size_t n,int caps) {
+    assert(caps==3&&n<=sizeof(old_raw));allocation=n;return old_raw;
+}
+static void *heap_caps_realloc(void *p,size_t n,int caps) {
+    assert(p==old_raw&&caps==3&&n<=sizeof(new_raw)-4);
+    if(fail)return NULL;
+    memcpy(new_raw+4,p,allocation);
+    return new_raw+4;
+}
+static void heap_caps_free(void *p){assert(p==new_raw+4);}
+''' + '#include "' + path + '"\n' + r'''
+int main(void) {
+    uint8_t *old=aster_idf_wamr_map(32,16);
+    assert(old&&(uintptr_t)old%16==0);
+    memset(old,0x2a,32);fail=1;
+    assert(!aster_idf_wamr_grow(old,32,80)&&old[31]==0x2a);
+    fail=0;
+    uint8_t *next=aster_idf_wamr_grow(old,32,80);
+    assert(next&&(uintptr_t)next%16==0);
+    for(size_t i=0;i<80;i++)assert(next[i]==(i<32?0x2a:0));
+    aster_idf_wamr_unmap(next);
+    return 0;
+}
+''')
+
+    def test_defined_memory_is_bounded_private_without_changing_source(self):
         original = b"\0asm\x01\0\0\0\x05\x03\x01\x00\x01"
-        expected = b"\0asm\x01\0\0\0\x05\x05\x01\x03\x01\x80\x01"
+        expected = b"\0asm\x01\0\0\0\x05\x06\x01\x01\x01\xff\xff\x03"
         self.assertEqual(interruptible_wasm(original), expected)
         self.assertEqual(original[-3:], b"\x01\x00\x01")
         self.assertEqual(interruptible_wasm(expected), expected)
@@ -84,7 +122,7 @@ int main(void){
         sdk = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sdk)
         source = b"\0asm\x01\0\0\0\x05\x04\x01\x01\x01\x40"
-        for cap in (1, 16, 64, 128, 256):
+        for cap in (1, 16, 64, 128, 256, 512, 65535):
             self.assertEqual(interruptible_wasm(source, cap), sdk.interruptible_wasm(source, cap))
 
     def test_invalid_or_unbounded_memory_is_refused(self):
@@ -103,13 +141,37 @@ int main(void) {
  put(bytes+8,0);put(bytes+12,48);put(bytes+16+16,4);
  put(bytes+64,1);put(bytes+68,24);put(bytes+72,0);put(bytes+76,1);
  put(bytes+80,3);put(bytes+84,65536);put(bytes+88,4);put(bytes+92,128);
- assert(aster_idf_aot_interruptible(bytes,sizeof(bytes)));
- for(size_t i=0;i<sizeof(bytes);i++)assert(!aster_idf_aot_interruptible(bytes,i));
- put(bytes+80,0);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes)));put(bytes+80,3);
- put(bytes+32,0);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes)));put(bytes+32,4);
- put(bytes+92,257);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes)));put(bytes+92,2);
- assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes)));put(bytes+92,128);
- put(bytes+68,0xffffffffu);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes)));
+ uint32_t initial=0,maximum=0;bool shared=false;
+ assert(aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));
+ assert(shared&&initial==4*65536u&&maximum==8*1024*1024u);
+ for(size_t i=0;i<sizeof(bytes);i++)assert(!aster_idf_aot_interruptible(bytes,i,&initial,&maximum,&shared));
+ put(bytes+80,1);
+ assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));
+ bytes[39]=0x80;
+ assert(aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared)&&!shared);
+ put(bytes+80,0);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));put(bytes+80,1);
+ put(bytes+32,0);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));put(bytes+32,4);
+ put(bytes+92,512);assert(aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));
+ assert(maximum==32*1024*1024u);
+ put(bytes+92,65536);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));
+ put(bytes+92,2);assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));
+ put(bytes+92,128);put(bytes+68,0xffffffffu);
+ assert(!aster_idf_aot_interruptible(bytes,sizeof(bytes),&initial,&maximum,&shared));
  return 0;
+}
+''')
+
+    def test_budget_honors_largest_block_and_old_app_limit(self):
+        path = (ROOT / "common/package/aster_app_memory.h").as_posix()
+        run_c('#include "' + path + '"\n' + r'''
+#include <assert.h>
+#define MIB(n) ((n)*1024u*1024u)
+int main(void) {
+    assert(aster_app_memory_budget(MIB(27), 0) == MIB(27));
+    assert(aster_app_memory_budget(MIB(27), MIB(8)) == MIB(8));
+    assert(aster_app_memory_budget(MIB(6), MIB(8)) == MIB(6));
+    assert(aster_app_memory_budget(0, 0) == 0);
+    assert(aster_app_memory_budget(MIB(6)-1, 0) == MIB(6)-65536u);
+    return 0;
 }
 ''')

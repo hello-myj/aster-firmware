@@ -411,6 +411,15 @@ int main(int argc, char **argv)
     }
     if (save(argv[1], "desktop-panel"))
         return 6;
+    lv_obj_t *info_entry = find_label(aster_ui_lvgl_screen(), "设备信息");
+    if (!info_entry)
+        return 18;
+    lv_obj_send_event(lv_obj_get_parent(info_entry), LV_EVENT_CLICKED, NULL);
+    pump(100);
+    if (!find_label(aster_ui_lvgl_screen(), "内存占用") ||
+        !find_label(aster_ui_lvgl_screen(), "系统更新 · 功能预留") ||
+        save(argv[1], "system-information"))
+        return 19;
     lv_obj_t *wifi_parent = lv_obj_create(aster_ui_lvgl_screen());
     lv_obj_remove_style_all(wifi_parent);
     lv_obj_set_size(wifi_parent, panel_w, panel_h);

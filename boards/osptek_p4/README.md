@@ -149,9 +149,15 @@ python tools/build.py apps/hello --target riscv --aot
 ```
 
 目标为 RV32、ILP32F、M/A/F/C，启用软件内存/栈边界检查。
-WAMR 2.4.3 只给共享内存模块插入循环终止检查，因此工具对 AOT 编译副本设置
-有上限的共享内存，并打开 thread manager。原 portable WASM 不变，不引入 guest
+配套的 Aster wamrc 也会给私有内存模块插入循环终止检查。工具对 AOT 编译副本
+设置有上限的私有内存，并打开 thread manager。原 portable WASM 不变，不引入 guest
 线程。加载器拒绝不满足该配置的 AOT。P4 的解释器已关闭，安装器拒绝缺少匹配 AOT 的包，运行时也拒绝 portable WASM；AOT 加载失败直接报错，不再回退。
+
+新 AOT 只在启动时分配初始线性内存，随后与系统共用 PSRAM 分配器按需扩容。旧共享内存 AOT 仍采用兼容路径。使用 `tests/fixtures/app-psram` 可构建诊断包，该包实际增长并读写新增页，超过 16 MiB 后才以状态 0 退出。
+
+鱼鹰 P4C5 实测初始 Guest 线性内存为 1.5 MiB，运行中扩到 20 MiB 并校验新增页；超过本机容量的申请失败后原数据仍可读取。进出该 APP 前后的空闲 PSRAM 分别为 31,005,752 和 31,004,696 字节。原先安装的黄金矿工、2048 和 Freedoom 均从旧 AOT 启动并正常退出。实机记录在本机 `build/app-psram/p4-probe.log` 和 `build/app-psram/p4-old-apps.log`。
+
+桌面「设置 → 设备信息」显示片内堆、PSRAM 堆、空闲及最大连续空闲块，另列出固件版本、编译时间、板型和 ABI。系统更新项为预留状态。
 
 IDF 6 的动态可执行堆与 `CONFIG_ESP_SYSTEM_MEMPROT` 互斥；这个私有配置关闭了该项。
 AOT 代码从 PSRAM 分配，逐段验证 MMU 的物理连续性及指令地址映射；写回数据缓存、使指令缓存失效并对双核执行 `fence.i` 后才进入代码。不再因较大的游戏代码挤占内部 SRAM 而回退解释器。实机已从 PSRAM 执行 GoldMiner 0.1.5（代码 100288 B）和商城（58560 B）。旧版 GoldMiner 菜单约 10.7 FPS，应用优化版帧率待测；日志在忽略的 build/osptek-p4/hardware/goldminer-015-psram-aot.log 与 store-psram-aot.log。AOT 是原生机器码，必须来自受信任的编译/包来源。当前默认未强制包签名；

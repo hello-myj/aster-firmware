@@ -15,6 +15,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#if defined(ASTER_SYSTEM_ESP_IDF)
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#elif defined(__ZEPHYR__) && defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
+#include <zephyr/kernel.h>
+#include <zephyr/sys/sys_heap.h>
+extern struct k_heap _system_heap;
+#endif
 #include "launcher.h"
 #include "ui_controls.h"
 #include "ui_slider.h"
@@ -204,6 +212,8 @@ static lv_obj_t *root, *body, *stage, *bar_time, *description, *position, *pull_
 static lv_obj_t *back_button;
 static lv_obj_t *filter_label, *modal, *toast, *clock_value, *clock_date, *wifi_state;
 static lv_obj_t *battery_label, *power_label, *timeout_button;
+static lv_obj_t *system_memory_label;
+static uint64_t system_memory_sample;
 static lv_obj_t *battery_body, *battery_terminal, *battery_fill;
 static bool battery_charging;
 static aster_power_idle_t power_idle;
@@ -1077,16 +1087,6 @@ static int slider_card(int x, int y, const aster_ui_metrics_t *m, const char *na
     return height + m->gap;
 }
 
-static lv_obj_t *launcher_icon_button(lv_obj_t *parent, aster_ui_rect_t rect,
-                                     const aster_ui_metrics_t *m, int art, int act)
-{
-    lv_obj_t *node = aster_ui_action_button(parent, rect, m, NULL, 0x252d22, 0x394330,
-                                           FG, clicked, (void *)(intptr_t)act);
-    lv_obj_t *mark = icon(node, art, 0, 0, 18, ACCENT);
-    lv_obj_center(mark);
-    return node;
-}
-
 static void home_arrow(aster_ui_rect_t target, const aster_ui_metrics_t *m, int art, int action)
 {
     lv_obj_t *button = aster_ui_action_button(body, target, m, NULL, BG, 0x252d22,
@@ -1219,10 +1219,7 @@ static void build_mixer(void)
     const int line = lv_font_get_line_height(aster_ui_font(m.body_font));
     lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
-    aster_ui_page_title(body, (aster_ui_rect_t){x, 0, m.content_w - m.tap - m.gap, m.tap},
-                        &m, "设备控制", FG);
-    launcher_icon_button(body, (aster_ui_rect_t){x + m.content_w - m.tap, 0, m.tap, m.tap},
-                          &m, ICON_SETTINGS, ACT_SYSTEM);
+    aster_ui_page_title(body, (aster_ui_rect_t){x, 0, m.content_w, m.tap}, &m, "设备控制", FG);
     enum { WIFI_CARD, BT_CARD, QUIET_CARD };
     const bool available[] = {
 #if defined(__ZEPHYR__) && !defined(CONFIG_ASTER_WIFI)
@@ -1265,6 +1262,9 @@ static void build_mixer(void)
     y += slider_card(x, y, &m, "屏幕亮度", ACCENT, brightness, 0);
     const int volume = volume_pending >= 0 ? volume_pending : aster_device_audio_get_volume();
     y += slider_card(x, y, &m, "输出音量", 0xffb8a5, MAX(0, volume), 1);
+    aster_ui_action_button(body, (aster_ui_rect_t){x, y, m.content_w, m.tap}, &m, "设备信息",
+                           0x252d22, 0x394330, FG, clicked, (void *)(intptr_t)ACT_SYSTEM);
+    y += m.tap + m.gap;
     aster_power_caps_t power = {0};
     (void)aster_power_caps(&power);
     if (power.battery) {
@@ -1324,21 +1324,71 @@ static void build_files(void)
         aster_ui_control_label(list, "没有可读取的文件。", m.content_w, m.body_font, DIM);
 }
 
+static void system_memory_refresh(void)
+{
+    if (!system_memory_label)
+        return;
+    const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
+    char info[240];
+#if defined(ASTER_SYSTEM_ESP_IDF)
+    const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const uint32_t external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    size_t internal_total = heap_caps_get_total_size(internal);
+    size_t external_total = heap_caps_get_total_size(external);
+    size_t internal_free = heap_caps_get_free_size(internal);
+    size_t external_free = heap_caps_get_free_size(external);
+    snprintf(info, sizeof(info),
+             "片内堆  %u / %u KiB\nPSRAM 堆  %u / %u KiB\n"
+             "PSRAM 空闲  %u KiB\n最大连续空闲块  %u KiB",
+             (unsigned)((internal_total - MIN(internal_free, internal_total)) / 1024),
+             (unsigned)(internal_total / 1024),
+             (unsigned)((external_total - MIN(external_free, external_total)) / 1024),
+             (unsigned)(external_total / 1024), (unsigned)(external_free / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(external) / 1024));
+#else
+    aster_system_info_t profile = {0};
+    (void)aster_service_system_info(&profile);
+    snprintf(info, sizeof(info), "PSRAM 容量  %u KiB", (unsigned)(profile.ram_external / 1024));
+#if defined(__ZEPHYR__) && defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
+    struct sys_memory_stats st = {0};
+    if (!sys_heap_runtime_stats_get(&_system_heap.heap, &st))
+        snprintf(info, sizeof(info), "内核堆  %u / %u KiB\nPSRAM 容量  %u KiB",
+                 (unsigned)(st.allocated_bytes / 1024),
+                 (unsigned)((st.allocated_bytes + st.free_bytes) / 1024),
+                 (unsigned)(profile.ram_external / 1024));
+#endif
+#endif
+    aster_ui_update_label(system_memory_label, info, m.body_font);
+    system_memory_sample = aster_os_uptime_ms();
+}
+
 static void build_system(void)
 {
     const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
-    lv_obj_t *list = page_list("设备与运行状态", &m);
+    lv_obj_t *list = page_list("设备信息", &m);
     aster_system_info_t profile = {0};
     (void)aster_service_system_info(&profile);
-    char info[480];
+    const char *version = "开发版", *date = __DATE__, *time = __TIME__;
+#if defined(ASTER_SYSTEM_ESP_IDF)
+    const esp_app_desc_t *desc = esp_app_get_description();
+    version = desc->version;
+    date = desc->date;
+    time = desc->time;
+#elif defined(ASTER_BUILD_VERSION)
+    version = ASTER_BUILD_VERSION;
+#endif
+    aster_ui_control_label(list, "内存占用", m.content_w, m.body_font, ACCENT);
+    system_memory_label = aster_ui_control_label(list, "", m.content_w, m.body_font, FG);
+    system_memory_refresh();
+    aster_ui_control_label(list, "系统", m.content_w, m.body_font, ACCENT);
+    char info[192];
     snprintf(info, sizeof(info),
-        "%s\n\n显示   %u × %u\nABI     %u.%u.%u\n应用   %d 个已安装\nSD       %s\n运行   %llu 秒\n\n启动与错误日志通过 USB shell 查看。",
-        profile.board, (unsigned)aster_ui_lvgl_width(), (unsigned)aster_ui_lvgl_height(),
+        "系统版本  %s\n编译时间  %s %s\n设备  %s\nABI  %u.%u.%u",
+        version, date, time, profile.board,
         (unsigned)(profile.abi_version >> 16), (unsigned)((profile.abi_version >> 8) & 255),
-        (unsigned)(profile.abi_version & 255), aster_service_app_count(),
-        aster_service_storage_mounted() ? "已挂载" : "未挂载",
-        (unsigned long long)(aster_os_uptime_ms() / 1000));
+        (unsigned)(profile.abi_version & 255));
     aster_ui_control_label(list, info, m.content_w, m.body_font, FG);
+    aster_ui_control_label(list, "系统更新 · 功能预留", m.content_w, m.body_font, DIM);
 }
 
 static void show_page(int next)
@@ -1361,6 +1411,7 @@ static void show_page(int next)
         release_icon(i);
     stage = description = position = pull_label = handle = filter_label = wifi_state = clock_value =
         clock_date = power_label = timeout_button = NULL;
+    system_memory_label = NULL;
     page = next;
     const int status_h = aster_ui_launcher_status_height(view_w, view_h);
     body = box(root, 0, 0, 320, 480, next == HOME ? BG : 0x181b18, 0);
@@ -2172,6 +2223,8 @@ void aster_launcher_pump_idle(void)
         save_now();
     if (!power_idle.screen_off) {
         tick_clock();
+        if (page == SYSTEM && now - system_memory_sample >= 1000)
+            system_memory_refresh();
         aster_wifi_settings_tick();
         aster_qpanel_tick();
         if (!power_idle.screen_off)

@@ -2,6 +2,7 @@
 """Compile bounded, interruptible WAMR AOT for ESP32-P4 (RV32 ILP32F)."""
 from pathlib import Path
 import argparse
+import os
 import subprocess
 import tempfile
 
@@ -30,14 +31,13 @@ def encode(value):
     return out
 
 
-def interruptible_wasm(data, max_pages=128):
-    """WAMR 2.4.3 emits loop termination polls only for shared memories.
+WASM32_MAX_PAGES = 65535  # The package's maximum byte count is a uint32.
 
-    Give the AOT compilation copy a bounded shared memory. No guest threads
-    or imports are introduced, and the portable source file is unchanged.
-    """
-    if data[:8] != b"\0asm\x01\0\0\0" or not 1 <= max_pages <= 256:
-        raise ValueError("expected WASM32 and a 1..256 page memory cap")
+
+def interruptible_wasm(data, max_pages=WASM32_MAX_PAGES):
+    """Bound the compiler copy without forcing up-front shared-memory allocation."""
+    if data[:8] != b"\0asm\x01\0\0\0" or not 1 <= max_pages <= WASM32_MAX_PAGES:
+        raise ValueError("expected WASM32 and a representable page limit")
     out = bytearray(data[:8])
     position, found = 8, False
     while position < len(data):
@@ -53,7 +53,7 @@ def interruptible_wasm(data, max_pages=128):
                 raise ValueError("P4 AOT requires one defined memory")
             flags, p = uleb(payload, p)
             initial, p = uleb(payload, p)
-            if flags not in (0, 1, 3):
+            if flags not in (0, 1):
                 raise ValueError("unsupported WASM memory flags")
             maximum = max_pages
             if flags & 1:
@@ -61,7 +61,7 @@ def interruptible_wasm(data, max_pages=128):
                 maximum = min(declared, max_pages)
             if initial > maximum or p != len(payload):
                 raise ValueError("memory minimum exceeds the P4 cap")
-            payload = bytes(encode(1) + encode(3) + encode(initial) + encode(maximum))
+            payload = bytes(encode(1) + encode(1) + encode(initial) + encode(maximum))
             found = True
         out.append(section)
         out += encode(len(payload)) + payload
@@ -75,8 +75,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wasm", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--wamrc", type=Path, default=Path(__file__).resolve().parents[2] / "aster-sdk/toolchain/wamrc")
-    parser.add_argument("--max-pages", type=int, default=128)
+    parser.add_argument("--wamrc", type=Path,
+                        default=Path(os.environ["ASTER_WAMRC"]) if "ASTER_WAMRC" in os.environ
+                        else Path(__file__).resolve().parents[2] / "aster-sdk/toolchain/wamrc")
+    parser.add_argument("--max-pages", type=int, default=WASM32_MAX_PAGES)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="aster-p4-aot-") as directory:
@@ -85,6 +87,9 @@ def main():
         subprocess.run([str(args.wamrc), "--target=riscv32", "--target-abi=ilp32f", "--cpu=generic-rv32",
                         "--cpu-features=+m,+a,+f,+c", "--enable-multi-thread", "--bounds-checks=1",
                         "--stack-bounds-checks=1", "-o", str(args.output), str(source)], check=True)
+        data = args.output.read_bytes()
+        if len(data) < 40 or data[8:12] != b"\0\0\0\0" or not data[39] & 0x80:
+            raise SystemExit("RV32 AOT requires Aster's wamrc with interruptible unshared memory")
 
 
 if __name__ == "__main__":
