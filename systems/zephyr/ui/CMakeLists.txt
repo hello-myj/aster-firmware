@@ -47,7 +47,7 @@ target_sources(app PRIVATE
 )
 
 if(CONFIG_ASTER_SCREENSHOT)
-	target_sources(app PRIVATE ui_screenshot.c)
+	target_sources(app PRIVATE ui_screenshot.c ${ASTER_COMMON_SCREENSHOT})
 endif()
 
 if(CONFIG_ASTER_WIFI)

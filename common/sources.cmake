@@ -32,3 +32,4 @@ set(ASTER_COMMON_MEDIA_SOURCES
     "${ASTER_COMMON_ROOT}/audio/aster_rate_convert.c")
 
 set(ASTER_COMMON_POWER_UI "${ASTER_COMMON_ROOT}/ui/aster_power_ui.c")
+set(ASTER_COMMON_SCREENSHOT "${ASTER_COMMON_ROOT}/ui/aster_screenshot.c")

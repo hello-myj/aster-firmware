@@ -38,6 +38,10 @@ python tools/bringup.py osptek-p4 monitor --port /dev/ttyACM0
 2026-10-31 已通过 Windows CH343 串口烧录 P4，未改写 C5 固件。
 当前设备需使用 esptool 的 `--no-stub` ROM 下载模式；默认 stub 启动未成功。
 
+## 系统截图
+
+连接 CH343 控制串口后，在电脑运行 `aster screenshot screen.png --console COM11`。命令从显示扫描缓冲取一帧，可以截桌面或当前运行的 APP。桌面可加 `--page home` 或 `--page apps` 切到指定页面后截图。固件在显示提交之间复制帧，串口任务随后压缩并发送，SDK 校验完整数据后保存为 PNG。
+
 ## 首轮实机检查（2026-10-31）
 
 识别为 ESP32-P4 v3.2、16 MB Flash、32 MB PSRAM（200 MHz，内存测试通过）。

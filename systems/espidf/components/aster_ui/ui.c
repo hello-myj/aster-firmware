@@ -21,6 +21,7 @@
 #ifndef ASTER_IDF_HOST_TEST
 #include "ppa_fill.h"
 #include "render_workers.h"
+#include "screenshot.h"
 #endif
 #include <stdatomic.h>
 #include <stdio.h>
@@ -112,6 +113,10 @@ static void perf_event(lv_event_t *event)
 
 int aster_idf_ui_command(int argc, char **argv)
 {
+#ifndef ASTER_IDF_HOST_TEST
+    if ((argc == 3 || argc == 4) && !strcmp(argv[2], "screenshot"))
+        return aster_idf_screenshot_command(argc == 4 ? argv[3] : NULL);
+#endif
     int request;
     if (argc == 4 && !strcmp(argv[2], "volume")) {
         char *end = NULL;
@@ -400,6 +405,9 @@ static void app_tick(void)
     aster_qpanel_tick();
     if (aster_qpanel_is_open())
         aster_ui_lvgl_pump();
+#ifndef ASTER_IDF_HOST_TEST
+    aster_idf_screenshot_poll(false);
+#endif
     if (aster_qpanel_take_exit_confirmed())
         aster_idf_exit_current(0);
 }
@@ -421,11 +429,18 @@ void aster_idf_ui_idle(void)
 {
     if (!display)
         return;
-    if (aster_deploy_ui_tick())
+    if (aster_deploy_ui_tick()) {
+#ifndef ASTER_IDF_HOST_TEST
+        aster_idf_screenshot_poll(false);
+#endif
         return;
+    }
     perf_tick();
     uint64_t start = esp_timer_get_time();
     aster_launcher_pump_idle();
+#ifndef ASTER_IDF_HOST_TEST
+    aster_idf_screenshot_poll(true);
+#endif
     uint32_t us = (uint32_t)(esp_timer_get_time() - start);
     perf.pump_us += us;
     if (us > perf.max_pump_us)
