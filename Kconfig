@@ -494,6 +494,11 @@ config ASTER_HAS_TOUCH
 	bool "Board provides a touch panel (ASTER_FEATURE_TOUCH)" if !ASTER_PORT_DERIVES_CAPS
 	default n
 
+config ASTER_TOUCH_CALIBRATION
+	bool "System touch calibration"
+	depends on ASTER_HAS_TOUCH && ASTER_LAUNCHER_FLUX
+	default y
+
 config ASTER_HAS_CAMERA
 	bool "Board provides a camera (ASTER_FEATURE_CAMERA)" if !ASTER_PORT_DERIVES_CAPS
 	default n

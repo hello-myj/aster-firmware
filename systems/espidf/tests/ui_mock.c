@@ -12,6 +12,8 @@
 #include "aster_device.h"
 #include "aster_services.h"
 #include "aster_kv.h"
+#include "aster_touch_cal.h"
+#include "aster_touch_cal_ui.h"
 #include "wifi_service.h"
 #include "wifi_settings.h"
 #include <aster/event.h>
@@ -49,6 +51,11 @@ static int touch(uint32_t *out_x, uint32_t *out_y)
     *out_x = x;
     *out_y = y;
     return contact;
+}
+
+static bool touch_available(void)
+{
+    return aster_idf_touch_capacity() != 0;
 }
 
 static const uint8_t *capture(void)
@@ -270,6 +277,7 @@ const aster_device_ops_t aster_device_backend = {
     .display_orientation_get = aster_plat_display_orientation_get,
     .backlight_set = aster_plat_backlight_set,
     .input_poll = aster_plat_input_poll,
+    .input_touch_available = touch_available,
     .input_keys_poll = aster_plat_input_keys_poll,
     .audio_get_volume = aster_plat_audio_get_volume,
     .audio_set_volume = aster_plat_audio_set_volume,
@@ -338,10 +346,82 @@ static bool host_app_snapshot(int index, aster_service_app_t *out)
     return true;
 }
 
+static int host_mutex_create(aster_os_mutex_t *mutex) { (void)mutex; return 0; }
+static int host_mutex_lock(aster_os_mutex_t *mutex, uint32_t timeout)
+{
+    (void)mutex;
+    (void)timeout;
+    return 0;
+}
+static int host_mutex_unlock(aster_os_mutex_t *mutex) { (void)mutex; return 0; }
+
+static int host_system_info(aster_system_info_t *info)
+{
+    strcpy(info->board, "test.idf.calibration");
+    return 0;
+}
+
+static void calibration_tap(uint32_t tx, uint32_t ty)
+{
+    x = tx;
+    y = ty;
+    contact = true;
+    pump(5);
+    contact = false;
+    pump(5);
+}
+
+static bool check_calibration(const char *directory)
+{
+    if (panel_w > panel_h)
+        return true;
+    aster_touch_cal_ui_request();
+    pump(40);
+    if (!aster_touch_cal_ui_active() || save(directory, "touch-calibration"))
+        return false;
+    const uint32_t button_y = panel_h * 5 / 8 + 12;
+    const uint32_t left = panel_w / 3, right = panel_w * 2 / 3;
+    calibration_tap(right, button_y);
+    for (unsigned i = 0; i < ASTER_CAL_POINTS; i++) {
+        const aster_cal_point_t p = aster_cal_target(panel_w, panel_h, i);
+        const unsigned bias = (i / 6 == ASTER_CAL_RIGHT) ? 8 : 0;
+        calibration_tap(p.x + bias, p.y);
+        calibration_tap(p.x + bias, p.y);
+    }
+    const uint32_t cx = panel_w / 2, cy = panel_h / 2;
+    const uint32_t in_x = panel_w / 12, in_y = panel_h / 12;
+    const aster_cal_point_t validation[5] = {
+        {cx, cy}, {in_x, cy}, {panel_w - 1 - in_x + 8, cy}, {cx, in_y},
+        {cx, panel_h - 1 - in_y},
+    };
+    for (unsigned i = 0; i < 5; i++) {
+        calibration_tap(validation[i].x, validation[i].y);
+        calibration_tap(validation[i].x, validation[i].y);
+    }
+    calibration_tap(right, button_y);
+    if (!aster_touch_cal_enabled() || aster_touch_cal_ui_active())
+        return false;
+    uint32_t tx = validation[2].x, ty = cy;
+    aster_touch_cal_map(panel_w, panel_h, &tx, &ty, false);
+    if (tx >= validation[2].x)
+        return false;
+    aster_touch_cal_ui_request();
+    pump(40);
+    calibration_tap(30, 26); /* Back leaves the saved profile installed. */
+    if (aster_touch_cal_ui_active() || !aster_touch_cal_enabled())
+        return false;
+    aster_touch_cal_ui_request();
+    pump(40);
+    calibration_tap(left, button_y); /* Restore default from the menu. */
+    return !aster_touch_cal_ui_active() && !aster_touch_cal_enabled();
+}
+
 static const aster_os_ops_t ui_os = {
     .size = sizeof(ui_os), .version = ASTER_OS_API_VERSION, .name = "idf-ui-test",
     .alloc = host_alloc, .free = host_free, .uptime_ms = host_clock_ms,
     .sleep_ms = pause_ms, .wall_clock = aster_time_read, ASTER_OS_FILE_BINDINGS,
+    .mutex_create = host_mutex_create, .mutex_lock = host_mutex_lock,
+    .mutex_unlock = host_mutex_unlock,
 };
 
 static const aster_services_ops_t ui_services = {
@@ -350,6 +430,7 @@ static const aster_services_ops_t ui_services = {
     .registry_callback = aster_app_mgr_set_change_cb, .app_code_dir = aster_storage_app_code_dir,
     .storage_mounted = aster_storage_mounted, .kv_get = aster_kv_get, .kv_set = aster_kv_set,
     .kv_delete = aster_kv_delete,
+    .system_info = host_system_info,
 };
 
 int main(int argc, char **argv)
@@ -385,6 +466,10 @@ int main(int argc, char **argv)
     }
     if (save(argv[1], "desktop"))
         return 4;
+    if (!check_calibration(argv[1])) {
+        fputs("host touch calibration flow failed\n", stderr);
+        return 16;
+    }
     /* Cross more entries than the visible five, then revisit them. Exercise
      * real bake/retire/rebind paths, and require cached pixels to be reused. */
     for (unsigned i = 0; i < 20; i++) {

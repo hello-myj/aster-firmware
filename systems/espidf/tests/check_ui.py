@@ -56,12 +56,14 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
     flags += [
         "-I" + str(ui),
         "-I" + str(shared / "launcher"),
+        "-I" + str(ROOT / "common/ui"),
         "-I" + str(ROOT / "platform/esp32s3"),
         "-I" + str(ROOT / "systems/espidf/components/aster_connectivity"),
         "-DCONFIG_ASTER_WIFI=1",
         "-DCONFIG_ASTER_AUDIO=1",
         "-DCONFIG_ASTER_AUDIO_RATE=16000",
         "-DCONFIG_ASTER_FLUX_ART_CACHE=8",
+        "-DCONFIG_ASTER_TOUCH_CALIBRATION=1",
         "-DCONFIG_ASTER_AUDIO_BITS=16",
         '-DCONFIG_ASTER_BOARD_ID="osptek-p4-st7102"',
     ]
@@ -82,6 +84,9 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
         ROOT / "platform/esp32s3/touch_ui.c",
         ROOT / "common/port/aster_device.c",
         ROOT / "common/port/aster_power_device.c",
+        ROOT / "common/port/aster_touch_cal.c",
+        ROOT / "common/port/aster_touch_cal_math.c",
+        ROOT / "common/ui/aster_touch_cal_ui.c",
         ROOT / "systems/shared/port/deploy_ui.c",
         fixture / "ui_mock.c",
         fixture / "flux_pixels.c",
@@ -160,7 +165,7 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
             (Path(sd) / f"test.ui.{i}.ast").write_bytes(header + manifest + code)
         # The IDF panel backend is limited to 480px per axis. Larger targets
         # are exercised by the shared LVGL controls and setup preview tests.
-        for width, height in ((480, 480), (320, 240), (460, 460)):
+        for width, height in ((480, 480), (320, 240), (460, 460), (240, 320), (320, 480)):
             preview = out / f"ui-{width}x{height}"
             preview.mkdir(exist_ok=True)
             subprocess.run(

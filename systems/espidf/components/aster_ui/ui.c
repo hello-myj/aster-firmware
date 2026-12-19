@@ -22,6 +22,7 @@
 #include "ppa_fill.h"
 #include "render_workers.h"
 #include "screenshot.h"
+#include "aster_touch_cal_ui.h"
 #endif
 #include <stdatomic.h>
 #include <stdio.h>
@@ -116,6 +117,14 @@ int aster_idf_ui_command(int argc, char **argv)
 #ifndef ASTER_IDF_HOST_TEST
     if ((argc == 3 || argc == 4) && !strcmp(argv[2], "screenshot"))
         return aster_idf_screenshot_command(argc == 4 ? argv[3] : NULL);
+    if (argc == 3 && !strcmp(argv[2], "touch-calibrate")) {
+        if (aster_idf_is_running())
+            return ASTER_EBUSY;
+        if (!aster_device_input_touch_available())
+            return ASTER_ENOTSUP;
+        aster_touch_cal_ui_request();
+        return ASTER_OK;
+    }
 #endif
     int request;
     if (argc == 4 && !strcmp(argv[2], "volume")) {

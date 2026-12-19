@@ -50,6 +50,10 @@ if(CONFIG_ASTER_SCREENSHOT)
 	target_sources(app PRIVATE ui_screenshot.c ${ASTER_COMMON_SCREENSHOT})
 endif()
 
+if(CONFIG_ASTER_TOUCH_CALIBRATION)
+	target_sources(app PRIVATE ${ASTER_COMMON_TOUCH_CAL_UI})
+endif()
+
 if(CONFIG_ASTER_WIFI)
 	target_sources(app PRIVATE wifi_settings.c)
 endif()

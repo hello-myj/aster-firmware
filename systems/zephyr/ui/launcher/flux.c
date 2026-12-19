@@ -29,6 +29,10 @@
 #include "ui_splash.h"
 #include "wifi_settings.h"
 #include "qpanel.h"
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+#include "aster_touch_cal.h"
+#include "aster_touch_cal_ui.h"
+#endif
 #include "gesture.h"
 #include "touch_ui.h"
 #include "aster_platform.h"
@@ -77,6 +81,7 @@ enum {
     ACT_SHUTDOWN,
     ACT_SLEEP,
     ACT_USB_STORAGE,
+    ACT_TOUCH_CAL,
     ACT_GROUP = 32
 };
 
@@ -1285,6 +1290,13 @@ static void build_mixer(void)
     aster_ui_action_button(body, (aster_ui_rect_t){x, y, m.content_w, m.tap}, &m, "设备信息",
                            0x252d22, 0x394330, FG, clicked, (void *)(intptr_t)ACT_SYSTEM);
     y += m.tap + m.gap;
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+    if (aster_device_input_touch_available()) {
+        aster_ui_action_button(body, (aster_ui_rect_t){x, y, m.content_w, m.tap}, &m, "触摸校准",
+                               0x252d22, 0x394330, FG, clicked, (void *)(intptr_t)ACT_TOUCH_CAL);
+        y += m.tap + m.gap;
+    }
+#endif
     aster_power_caps_t power = {0};
     (void)aster_power_caps(&power);
     if (power.battery) {
@@ -1566,6 +1578,10 @@ static bool header_touch(const aster_touch_evt_t *raw)
 
 static void touch(const aster_touch_evt_t *raw)
 {
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+    if (aster_touch_cal_ui_feed(raw))
+        return;
+#endif
     if (header_touch(raw))
         return;
     aster_touch_evt_t mapped = *raw;
@@ -1785,6 +1801,9 @@ int aster_launcher_init(void)
     if (initialized)
         return 0;
     initialized = true;
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+    aster_touch_cal_load();
+#endif
     aster_power_default_init();
     aster_power_seal();
     size_t timeout_bytes = 0;
@@ -1901,6 +1920,9 @@ void aster_launcher_hide(void)
 {
     if (!visible)
         return;
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+    aster_touch_cal_ui_close();
+#endif
     lv_indev_wait_release(aster_ui_lvgl_indev());
     aster_ui_lvgl_pointer(launcher_touch_x, launcher_touch_y, false);
     aster_touch_ui_reset(&launcher_touch_ui);
@@ -2002,7 +2024,17 @@ void aster_launcher_pump_idle(void)
     }
     if (!visible)
         return;
-    if (dirty && !modal) {
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+    if (aster_touch_cal_ui_requested()) {
+        aster_gesture_reset();
+        aster_touch_cal_ui_open(root);
+    }
+#endif
+    if (dirty && !modal
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+        && !aster_touch_cal_ui_active()
+#endif
+        ) {
         aster_launcher_hide();
         sound_return = false;
         aster_launcher_show();
@@ -2080,6 +2112,11 @@ void aster_launcher_pump_idle(void)
         prior_page = MIXER;
         show_page(SYSTEM);
         sound_pending = S_TAP;
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+    } else if (a == ACT_TOUCH_CAL) {
+        aster_gesture_reset();
+        aster_touch_cal_ui_open(root);
+#endif
     } else if (a == ACT_WIFI) {
         aster_wifi_settings_open(root, NULL);
         sound_pending = S_TAP;

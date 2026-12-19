@@ -188,15 +188,10 @@ int  aster_plat_display_orientation_set(int orient);
 /* The current LOGICAL orientation, or -1 with no display. Derived from the
  * same geometry get_info() reports, so the two cannot disagree. */
 int  aster_plat_display_orientation_get(void);
-/* raw digitizer report -> LOGICAL space, for touch. ONE call, not two: it
- * applies the window's digitizer map (the port's table of how the panel is
- * bonded, which is a property of the hardware and not derivable) and then
- * the logical rotation above, in that order. A call site must never apply
- * one half without the other -- see display.c. */
+/* Convert a raw digitizer report to logical coordinates. The display port
+ * handles optional calibration, the panel mapping and logical rotation. */
 void aster_plat_display_touch_map(uint32_t *x, uint32_t *y);
-/* LOGICAL -> raw digitizer report, for injecting a synthetic touch at a
- * logical point. The exact inverse of the above, derived from the same table
- * rather than written out a second time. */
+/* Convert a synthetic logical touch back to the closest raw report. */
 void aster_plat_display_touch_unmap(uint32_t *x, uint32_t *y);
 int  aster_plat_backlight_set(bool on, uint8_t level); /* level 0..255 (on only) */
 int  aster_plat_display_clear(uint16_t rgb565);

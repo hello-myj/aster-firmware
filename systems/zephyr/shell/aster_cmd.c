@@ -43,6 +43,9 @@
 #include <lvgl.h>
 #include "font_sd.h"
 #endif
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+#include "aster_touch_cal_ui.h"
+#endif
 
 LOG_MODULE_REGISTER(aster_cmd, LOG_LEVEL_INF);
 
@@ -1137,11 +1140,35 @@ static int cmd_ui_screenshot(const struct shell *sh, size_t argc, char **argv)
 	}
 	return 0;
 }
+#endif
 
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+static int cmd_ui_touch_calibration(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	if (aster_app_current()) {
+		shell_error(sh, "return to the desktop before calibration");
+		return -EBUSY;
+	}
+	if (!aster_device_input_touch_available())
+		return -ENOTSUP;
+	aster_touch_cal_ui_request();
+	return 0;
+}
+#endif
+
+#if IS_ENABLED(CONFIG_ASTER_SCREENSHOT) || defined(CONFIG_ASTER_TOUCH_CALIBRATION)
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_ui,
+#if IS_ENABLED(CONFIG_ASTER_SCREENSHOT)
                                SHELL_CMD_ARG(screenshot, NULL,
                                              "grab screen -> zlib base64 (host: screenshot.py)",
                                              cmd_ui_screenshot, 1, 1),
+#endif
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+                               SHELL_CMD_ARG(touch-calibrate, NULL, "open the touch calibration wizard",
+                                             cmd_ui_touch_calibration, 1, 0),
+#endif
                                SHELL_SUBCMD_SET_END);
 #endif
 
@@ -1234,7 +1261,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 #endif
         SHELL_CMD(sys, &sub_sys, "system", NULL), SHELL_CMD(app, &sub_app, "apps", NULL),
         SHELL_CMD(fs, &sub_fs, "SD files", NULL),
-#if IS_ENABLED(CONFIG_ASTER_SCREENSHOT)
+#if IS_ENABLED(CONFIG_ASTER_SCREENSHOT) || defined(CONFIG_ASTER_TOUCH_CALIBRATION)
         SHELL_CMD(ui, &sub_ui, "UI debug", NULL),
 #endif
         SHELL_CMD_ARG(log, NULL, "log [limit] | grep <id> [limit] | clear", cmd_log, 1, 3),

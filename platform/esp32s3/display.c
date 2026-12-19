@@ -3,6 +3,9 @@
 #include "aster_mem.h"
 #include "aster_platform.h"
 #include "aster_util.h"
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+#include "aster_touch_cal.h"
+#endif
 
 #include <zephyr/device.h>
 #include <zephyr/sys/atomic.h>
@@ -611,19 +614,31 @@ static void touch_map_unapply(const struct touch_map *m, uint32_t *x, uint32_t *
 	}
 }
 
-/* The platform's one entry point for "a finger, as the app should understand
- * it". Composed here rather than at the call sites so the two halves cannot
- * be applied in the wrong order or only one of them applied. */
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+/* The saved profile always uses portrait panel coordinates, even when an
+ * app rotates the display or selects the landscape hardware window. */
+static void calibrate_raw(uint32_t *x, uint32_t *y, bool inverse)
+{
+	if (!aster_touch_cal_active())
+		return;
+	const struct touch_map *portrait = &s_touch_maps[1];
+	touch_map_apply(portrait, x, y);
+	aster_touch_cal_map(portrait->w, portrait->h, x, y, inverse);
+	touch_map_unapply(portrait, x, y);
+}
+#endif
+
+/* The event queue and the current finger snapshot use this same mapping. */
 void aster_plat_display_touch_map(uint32_t *x, uint32_t *y)
 {
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+	calibrate_raw(x, y, false);
+#endif
 	touch_map_apply(touch_map_get(), x, y);
 	panel_to_logical(x, y);
 }
 
-/* And its exact inverse, for injecting a synthetic touch by LOGICAL position
- * (aster_plat_input_touch_inject): the point is stored in the space a finger's
- * report occupies and then travels the normal forward path, so it cannot
- * agree with the display by accident. */
+/* Injected points follow the normal input path after the inverse mapping. */
 void aster_plat_display_touch_unmap(uint32_t *x, uint32_t *y)
 {
 	uint32_t pw, ph, lw, lh;
@@ -657,6 +672,9 @@ void aster_plat_display_touch_unmap(uint32_t *x, uint32_t *y)
 		}
 	}
 	touch_map_unapply(touch_map_get(), x, y);
+#if defined(CONFIG_ASTER_TOUCH_CALIBRATION)
+	calibrate_raw(x, y, true);
+#endif
 }
 
 int aster_plat_display_rotation_set(int deg)

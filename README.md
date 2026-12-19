@@ -12,6 +12,12 @@ Aster 提供 Launcher、首次联网设置、应用安装和 WAMR AOT 运行时�
 - **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。板上可使用本地播放器、经典蓝牙音频和 USB 读卡器。[板级说明](boards/fakepod_s31/README.md)
 - **微雪 ESP32-S3-Touch-LCD-3.5B**。Zephyr 实验性配置，应用目标 `xtensa`。使用 `boards/waveshare_35b/selection.conf` 单独构建。[板级说明](boards/waveshare_35b/README.md)
 
+## 触摸校准
+
+从桌面顶部下拉打开设置，选择「触摸校准」。在有 SD 卡的设备上，可保存校准结果或恢复默认。接上串口时，也可从桌面执行 `aster ui touch-calibrate` 打开同一向导。
+
+每个黄色十字轻点两次。取样后用五个独立位置比较当前设置与新设置。向导在新设置命中数至少相同、总偏差没有增加时开放保存。校准参数按板型保存在当前设备的 SD 卡上，开机加载，桌面、系统手势和 APP 共用。校准保留屏幕边界，触控芯片上报相同坐标的位置仍会映射到同一点。
+
 ## 构建与烧录
 
 Zephyr 使用 Python 3.12、west 和 Zephyr SDK。新工作区先按 `west.yml` 初始化依赖并应用驱动补丁。以下命令在固件仓库根目录运行。[工作区补丁](patches/README.md)

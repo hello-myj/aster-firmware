@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "graphics.h"
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+#include "aster_touch_cal.h"
+#endif
 #ifdef ESP_PLATFORM
 #include <zephyr/sys/util.h>
 #include "ui_gfx.h"
@@ -550,6 +553,9 @@ bool aster_idf_touch_event(aster_event_t *event)
             return false;
     }
     *event = touch_queue[touch_next++];
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+    aster_touch_cal_map(io.width, io.height, &event->u.touch.x, &event->u.touch.y, false);
+#endif
     delivered_mask = contact_mask;
     return true;
 }
@@ -566,6 +572,9 @@ static int32_t touch(wasm_exec_env_t env, uint32_t off, uint32_t max)
         aster_event_t event = {0};
         event.u.touch.x = contacts[slot].x;
         event.u.touch.y = contacts[slot].y;
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+        aster_touch_cal_map(io.width, io.height, &event.u.touch.x, &event.u.touch.y, false);
+#endif
         aster_idf_map_touch(&event);
         values[count++] = (aster_touch_point_t){event.u.touch.x, event.u.touch.y, actions[slot]};
     }

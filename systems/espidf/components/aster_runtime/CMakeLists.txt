@@ -3,6 +3,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../../../common/setup/service.cmake)
 idf_component_register(
     SRCS
     ${ASTER_COMMON_PACKAGE_SOURCES}
+    ${ASTER_COMMON_TOUCH_CAL}
     "runtime.c"
     "${ASTER_COMMON_ROOT}/port/aster_cli.c"
     "aot_profile.c"

@@ -33,3 +33,6 @@ set(ASTER_COMMON_MEDIA_SOURCES
 
 set(ASTER_COMMON_POWER_UI "${ASTER_COMMON_ROOT}/ui/aster_power_ui.c")
 set(ASTER_COMMON_SCREENSHOT "${ASTER_COMMON_ROOT}/ui/aster_screenshot.c")
+set(ASTER_COMMON_TOUCH_CAL "${ASTER_COMMON_ROOT}/port/aster_touch_cal.c"
+                           "${ASTER_COMMON_ROOT}/port/aster_touch_cal_math.c")
+set(ASTER_COMMON_TOUCH_CAL_UI "${ASTER_COMMON_ROOT}/ui/aster_touch_cal_ui.c")
