@@ -24,21 +24,21 @@
     },
     {
       "file": "aster-sd-4.7.0-riscv.zip",
-      "bytes": 42743867,
-      "sha256": "84769db240eb7bfe4ecba3186e2265ae82841e00b6709286b9bb975244d36519",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/84769db240eb7bfe4ecba3186e2265ae82841e00b6709286b9bb975244d36519/aster-sd-4.7.0-riscv.zip"
+      "bytes": 42746225,
+      "sha256": "7939e8d4dc9ccf9b8e5efd3fa1b428839d2693a622db40d1061dc2a6660dce16",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/7939e8d4dc9ccf9b8e5efd3fa1b428839d2693a622db40d1061dc2a6660dce16/aster-sd-4.7.0-riscv.zip"
     },
     {
       "file": "aster-sd-4.7.0-xtensa.zip",
-      "bytes": 42742220,
-      "sha256": "3ed00d7fe890500e5a29ba7fb2ea6d628cedcbf85d44173eb95ea15f6aa24f0e",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/3ed00d7fe890500e5a29ba7fb2ea6d628cedcbf85d44173eb95ea15f6aa24f0e/aster-sd-4.7.0-xtensa.zip"
+      "bytes": 42743778,
+      "sha256": "8c3a076d52c1083ea35c6dcfe80e96481fc2f280be79c5df72d0a770fab92d58",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/8c3a076d52c1083ea35c6dcfe80e96481fc2f280be79c5df72d0a770fab92d58/aster-sd-4.7.0-xtensa.zip"
     },
     {
       "file": "SD-OFFLINE.md",
-      "bytes": 2579,
-      "sha256": "8e465dad085c954640b48694727cbaaf1a30bcf0b60ab2ea02aa241717450d39",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/8e465dad085c954640b48694727cbaaf1a30bcf0b60ab2ea02aa241717450d39/SD-OFFLINE.md"
+      "bytes": 2757,
+      "sha256": "c72c5732ae1baf37ee6b5da74e0040cbf536064a3c7e0423bbf13728277f58e6",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/c72c5732ae1baf37ee6b5da74e0040cbf536064a3c7e0423bbf13728277f58e6/SD-OFFLINE.md"
     }
   ],
   "boards": {
@@ -82,30 +82,30 @@
   "offline_sd": {
     "riscv": {
       "file": "aster-sd-4.7.0-riscv.zip",
-      "bytes": 42743867,
-      "sha256": "84769db240eb7bfe4ecba3186e2265ae82841e00b6709286b9bb975244d36519",
+      "bytes": 42746225,
+      "sha256": "7939e8d4dc9ccf9b8e5efd3fa1b428839d2693a622db40d1061dc2a6660dce16",
       "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v4.7.0/aster-sd-4.7.0-riscv.zip",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/84769db240eb7bfe4ecba3186e2265ae82841e00b6709286b9bb975244d36519/aster-sd-4.7.0-riscv.zip"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/7939e8d4dc9ccf9b8e5efd3fa1b428839d2693a622db40d1061dc2a6660dce16/aster-sd-4.7.0-riscv.zip"
       ],
       "boards": [
         "osptek-p4-st7102",
         "fakepod-s31"
       ],
-      "store_version": "0.3.4"
+      "store_version": "0.3.6"
     },
     "xtensa": {
       "file": "aster-sd-4.7.0-xtensa.zip",
-      "bytes": 42742220,
-      "sha256": "3ed00d7fe890500e5a29ba7fb2ea6d628cedcbf85d44173eb95ea15f6aa24f0e",
+      "bytes": 42743778,
+      "sha256": "8c3a076d52c1083ea35c6dcfe80e96481fc2f280be79c5df72d0a770fab92d58",
       "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v4.7.0/aster-sd-4.7.0-xtensa.zip",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/3ed00d7fe890500e5a29ba7fb2ea6d628cedcbf85d44173eb95ea15f6aa24f0e/aster-sd-4.7.0-xtensa.zip"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/8c3a076d52c1083ea35c6dcfe80e96481fc2f280be79c5df72d0a770fab92d58/aster-sd-4.7.0-xtensa.zip"
       ],
       "boards": [
         "lckfb-s3"
       ],
-      "store_version": "0.3.4"
+      "store_version": "0.3.6"
     }
   }
 }

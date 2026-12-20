@@ -1,6 +1,6 @@
 # 共享首次开机引导
 
-空卡开机时，鱼鹰 P4C5、立创实战派和 FAKE POD NANO PRO 的公网配置均提供十份 CPFont 和商城 0.3.3。已完成初始化的设备保留已装商城。固件版本、应用版本和线上资源快照分别维护。[首次开机配置](distribution-config.md) · [线上发布记录](https://github.com/hello-myj/aster-releases/blob/main/docs/obs-distribution.md)
+空卡开机时，鱼鹰 P4C5、立创实战派和 FAKE POD NANO PRO 的公网配置均提供十份 CPFont 和商城 0.3.6。已完成初始化的设备保留已装商城。固件版本、应用版本和线上资源快照分别维护。[首次开机配置](distribution-config.md) · [线上发布记录](https://github.com/hello-myj/aster-releases/blob/main/docs/obs-distribution.md)
 
 鱼鹰光电 P4C5、立创实战派和 FAKE POD NANO PRO 共用此引导。
 源码不内置商城，不内置完整 APP 字体；SD 卡必须存在。

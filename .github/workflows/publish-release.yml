@@ -2,11 +2,16 @@ name: Publish verified release assets
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+    paths: ['release/manifest.json']
     tags: ['firmware-v*']
 permissions:
   contents: write
 jobs:
   publish:
+    # A normal main push must not change an existing release. Refreshing SD
+    # assets is an explicit operation, independent of publishing firmware tags.
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release(sd):')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +22,15 @@ jobs:
           python-version: '3.12'
       - name: Verify immutable build artifacts
         run: python tools/publish_release.py
+      - name: Refresh offline packages on the existing release
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PREVIOUS_COMMIT: ${{ github.event.before }}
+        run: python tools/refresh_offline_release.py
       - name: Publish Release
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
