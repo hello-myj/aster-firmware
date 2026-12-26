@@ -17,6 +17,9 @@
 #include "aster_platform.h"
 #include "aster_mem.h"
 #include "aster_bytes.h"
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+#include "sdkconfig.h"
+#endif
 #include <zephyr/kernel.h>
 #include <zephyr/random/random.h>
 #include <zephyr/logging/log.h>
@@ -217,7 +220,7 @@ static bool take_credentials(aster_setup_credentials_t *out)
     return available;
 }
 
-static bool resources_complete(void)
+static bool fonts_complete(void)
 {
     if (!aster_storage_mounted())
         return false;
@@ -245,6 +248,13 @@ static bool resources_complete(void)
         if (!valid)
             return false;
     }
+    return true;
+}
+
+static bool resources_complete(void)
+{
+    if (!fonts_complete())
+        return false;
     aster_app_rec_t *rec = aster_psram_alloc(sizeof(*rec));
     if (!rec)
         return false;
@@ -263,7 +273,12 @@ static bool healthy(void)
     if (aster_kv_get("aster.setup", "pending", &pending_byte, sizeof(pending_byte), &length) !=
         -ENOENT)
         return false;
+#if defined(CONFIG_ASTER_BOOT_WITHOUT_STORE) && CONFIG_ASTER_BOOT_WITHOUT_STORE
+    /* Only ordinary startup may omit the Store. Setup still verifies its install. */
+    return fonts_complete();
+#else
     return resources_complete();
+#endif
 }
 
 #if defined(CONFIG_ASTER_USB_SD_READER)

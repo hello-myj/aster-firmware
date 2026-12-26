@@ -28,6 +28,15 @@ python tools/bringup.py osptek-p4 menuconfig
 ```
 
 默认是 P4 v3.x，最低修订版本 3.0。产物在 `build/osptek-p4/`。
+
+### 不预装应用的桌面
+
+在已具备本地系统字体的板上，打开 `CONFIG_ASTER_BOOT_WITHOUT_STORE=y` 可在没有商城和其他应用时直接启动桌面。该选项默认关闭。它只影响普通开机，不会卸载应用、清除存档或格式化 SD 卡。字体缺失、损坏或上次初始化未完成时仍进入恢复流程。显式修复仍会检查商城安装结果。
+
+用可信串口执行 `ASTERPING` 检查 `board=osptek-p4-st7102`、`abi=5.0` 和 `sd=1`。用 `aster sys setup-status` 确认 `phase=9 error=0`，再用 `aster app list` 核对空清单。安装应用后可执行 `aster app info <应用ID>`，查看版本、当前代码槽、ABI 兼容性、AOT 状态和启动预检结果。预检不会执行应用。
+
+### 烧录与串口
+
 烧录须使用完整的 bootloader、分区表和应用参数，不能把应用直接写到 0：
 
 ```bash

@@ -97,7 +97,8 @@ static K_SEM_DEFINE(play_wake, 0, 1);
 static struct k_thread play_thread;
 static void *play_stack;
 static bool play_alive;
-static bool play_join;
+/* Idle polling can skip play_life until the worker has chosen to return. */
+static atomic_bool play_retired;
 static K_MUTEX_DEFINE(play_life);
 
 static struct fs_file_t sess_file;
@@ -1110,10 +1111,12 @@ static void player_loop(void *a, void *b, void *c)
 	for (;;) {
 		/* Caller holds play_life across the give, so a token posted
 		 * for this thread is visible once the lock is acquired. An
-		 * empty semaphore means the session is over: drop the stack. */
+		 * empty semaphore means the session is over. The stack remains
+		 * in use until the thread has actually returned and been joined. */
 		k_mutex_lock(&play_life, K_FOREVER);
 		if (k_sem_take(&play_go, K_NO_WAIT) != 0) {
 			play_alive = false;
+			play_retired = true;
 			k_mutex_unlock(&play_life);
 			return;
 		}
@@ -1426,24 +1429,50 @@ static void player_loop(void *a, void *b, void *c)
 	}
 }
 
+/* Caller holds play_life. Recheck after locking: a concurrent reopen can
+ * already have joined the previous thread and reused its control block. */
+static int reap_player_locked(bool wait)
+{
+	if (!play_retired || play_alive)
+		return 0;
+	int err = k_thread_join(&play_thread, wait ? K_FOREVER : K_NO_WAIT);
+	if (err)
+		return err;
+	aster_dram_free(play_stack);
+	play_stack = NULL;
+	play_retired = false;
+	return 0;
+}
+
+#ifdef ASTER_SYSTEM_ESP_IDF
+void aster_idf_audio_reap(void)
+{
+	if (!play_retired || k_mutex_lock(&play_life, K_NO_WAIT))
+		return;
+	(void)reap_player_locked(false);
+	k_mutex_unlock(&play_life);
+}
+#endif
+
 static int wake_player(void)
 {
-	k_mutex_lock(&play_life, K_FOREVER);
+	int err = k_mutex_lock(&play_life, K_FOREVER);
+	if (err)
+		return err;
 	if (!play_alive) {
 		/* The exiting player drops play_life before it returns, so
 		 * joining while this lock is held cannot deadlock. */
-		if (play_join) {
-			k_thread_join(&play_thread, K_FOREVER);
-			play_join = false;
+		err = reap_player_locked(true);
+		if (err) {
+			k_mutex_unlock(&play_life);
+			return err;
 		}
-		aster_dram_free(play_stack);
 		play_stack = aster_dram_alloc(K_KERNEL_STACK_LEN(AUDIO_STACK));
 		if (!play_stack) {
 			k_mutex_unlock(&play_life);
 			return -ENOMEM;
 		}
 		play_alive = true;
-		play_join = true;
 		k_thread_create(&play_thread, play_stack,
 		                K_KERNEL_STACK_LEN(AUDIO_STACK) - K_KERNEL_STACK_RESERVED,
 		                player_loop, NULL, NULL, NULL, K_PRIO_PREEMPT(6), K_FP_REGS,

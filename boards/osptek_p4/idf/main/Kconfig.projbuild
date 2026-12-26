@@ -56,6 +56,22 @@ config ASTER_APP_WATCHDOG_MS
     int "Maximum duration of a guest lifecycle/event callback (ms)"
     range 100 30000
     default 2000
+config ASTER_APP_PROFILE
+    bool "Measure foreground app frame intervals and sample heap usage"
+    default n
+    help
+        Development builds only. Emit one aggregate report on task exit.
+        Reports device-wide heap samples and lifetime low watermarks.
+        Transients between sample points can be missed. No heap counters
+        are reset. Leave this off for production.
+config ASTER_BOOT_WITHOUT_STORE
+    bool "Allow desktop startup without the Store app"
+    depends on ASTER_BOARD_OSPTEK_P4
+    default n
+    help
+        Start the desktop with a complete set of local system fonts even
+        if the Store app has been removed. An interrupted setup still
+        requires recovery. Explicit repair installs and checks the Store.
 config ASTER_P4_AUTORUN_DIAGNOSTIC
     bool "Run SD root app.aot/app.wasm diagnostic automatically at boot"
     default n

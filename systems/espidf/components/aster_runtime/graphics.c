@@ -18,6 +18,7 @@
 #include <string.h>
 #include <limits.h>
 #include <stdlib.h>
+#include "app_profile.h"
 
 static aster_idf_io_t io;
 
@@ -60,33 +61,47 @@ const uint8_t *aster_idf_capture(void)
     return capture_callback ? capture_callback() : NULL;
 }
 
+static struct {
+    uint32_t handle, allocation, pixels, width, height;
+    bool scale_fit, bars_current;
+} surface;
+
 static int guest_present(const uint8_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                          uint32_t pitch)
 {
-    return aster_idf_app_glass_frozen() ? 0 : io.present(p, x, y, w, h, pitch);
+    if (aster_idf_app_glass_frozen()) {
+        surface.bars_current = false;
+        return 0;
+    }
+#if CONFIG_ASTER_APP_PROFILE
+    uint64_t start = esp_timer_get_time();
+#endif
+    int rc = io.present(p, x, y, w, h, pitch);
+    surface.bars_current = !rc && surface.scale_fit;
+#if CONFIG_ASTER_APP_PROFILE
+    if (!rc)
+        app_profile_present(start);
+#endif
+    return rc;
 }
 
-static struct {
-    uint32_t handle, allocation, pixels, width, height;
-    bool scale_fit;
-} surface;
 #ifdef ESP_PLATFORM
 static aster_frame_state_t frame;
-
-void aster_idf_graphics_abort_frame(void)
-{
-    aster_frame_abort(&frame);
-}
 
 static uint64_t frame_now(void)
 {
     return (uint64_t)esp_timer_get_time() / 1000;
 }
-#else
+#endif
+
 void aster_idf_graphics_abort_frame(void)
 {
-}
+    surface.bars_current = false;
+#ifdef ESP_PLATFORM
+    aster_frame_abort(&frame);
 #endif
+}
+
 static uint16_t *scaled_pixels;
 static uint32_t serial;
 static aster_idf_touch_point_t contacts[ASTER_IDF_MAX_TOUCH];
@@ -140,6 +155,7 @@ void aster_idf_graphics_reset_touch(void)
 
 void aster_idf_set_io(const aster_idf_io_t *value)
 {
+    surface.bars_current = false;
     io = value ? *value : (aster_idf_io_t){0};
     /* Bound all multiplication used by the ABI, even with an invalid backend. */
     if (!io.width || !io.height || io.width > 480 || io.height > 480)
@@ -205,7 +221,7 @@ void aster_idf_map_touch(aster_event_t *event)
     event->u.touch.y = ty >= h ? surface.height - 1 : (uint64_t)ty * surface.height / h;
 }
 
-/* Packed nearest-neighbor row expansions for common full-panel fit ratios. */
+/* Packed nearest-neighbor row expansions for common full-width fit ratios. */
 static void expand_rgb565_row_3_over_2(const uint16_t *source, uint16_t *dest, uint32_t width)
 {
     for (uint32_t col = 0; col < width; col += 4, source += 4, dest += 6) {
@@ -288,17 +304,25 @@ static int present_scaled_source(const uint16_t *source)
                    : 0;
     uint32_t w, h, x, y;
     fit_geometry(&w, &h, &x, &y);
-    if (w == io.width && h == io.height &&
-        expand_rgb565_exact(source, scaled_pixels, surface.width, surface.height, w, h)) {
-        return guest_present((const uint8_t *)scaled_pixels, 0, 0, w, h, w) ? ASTER_EIO : 0;
+    if (w == io.width && expand_rgb565_exact(source, scaled_pixels + y * io.width,
+                                             surface.width, surface.height, w, h)) {
+#if CONFIG_ASTER_BOARD_OSPTEK_P4
+        /* The P4 retains a single scanout. Its UI and guest share one worker
+         * and each DMA completes before returning, including overlay writes. */
+        if (surface.bars_current && h < io.height)
+            return guest_present((const uint8_t *)(scaled_pixels + y * io.width), 0, y, w, h, w)
+                       ? ASTER_EIO
+                       : 0;
+#endif
+        return guest_present((const uint8_t *)scaled_pixels, 0, 0, io.width, io.height, io.width)
+                   ? ASTER_EIO
+                   : 0;
     }
     /* The mapping is separable: divide once per column/row, rather than two
      * software 64-bit divisions for every destination pixel on RV32. */
     uint16_t columns[480];
     for (uint32_t col = 0; col < w; col++)
         columns[col] = (uint64_t)col * surface.width / w;
-    if (w != io.width || h != io.height)
-        memset(scaled_pixels, 0, (size_t)io.width * io.height * 2);
     for (uint32_t row = 0; row < h; row++) {
         const uint16_t *src = source + ((uint64_t)row * surface.height / h) * surface.width;
         uint16_t *dst = scaled_pixels + (y + row) * io.width + x;
@@ -388,6 +412,10 @@ static int32_t create(wasm_exec_env_t env, uint32_t off, uint32_t bytes, uint32_
             wasm_runtime_module_free(INST, allocation);
             return ASTER_ENOMEM;
         }
+        /* Fit geometry is fixed for this private buffer's lifetime. Both
+         * scalers overwrite only the image, so initialize black bars once. */
+        if (width * io.height != height * io.width)
+            memset(scaled_pixels, 0, (size_t)io.width * io.height * sizeof(*scaled_pixels));
     }
     /* module_malloc can grow guest memory: reacquire all output addresses. */
     void *dst = guest(INST, out, 4);
@@ -474,6 +502,13 @@ static int32_t flush(wasm_exec_env_t env, uint32_t handle, uint32_t off, uint32_
         void *destination = guest(INST, surface.pixels, surface.width * surface.height * 2);
         if (!destination)
             return ASTER_EINVAL;
+        if (w == surface.width && h == surface.height && pitch == w) {
+            /* Keep the acquired surface current for later partial updates.
+             * Guest input can be unaligned or overlap it in either direction. */
+            if (src != destination)
+                memmove(destination, src, (size_t)span);
+            return present_scaled_source(destination);
+        }
 #ifdef ESP_PLATFORM
         uint8_t *copy = aster_psram_alloc((size_t)w * h * 2);
 #else
@@ -671,6 +706,8 @@ int aster_plat_display_write_at(const uint8_t *p, uint32_t x, uint32_t y, uint32
     if (!p || !w || !h || x >= io.width || y >= io.height || w > io.width - x ||
         h > io.height - y || pitch < w)
         return ASTER_EINVAL;
+    /* System UI, snapshot restore and image-decoder writes can touch the bars. */
+    surface.bars_current = false;
     return io.present(p, x, y, w, h, pitch) == 0 ? 0 : ASTER_EIO;
 }
 

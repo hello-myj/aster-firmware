@@ -14,6 +14,8 @@
 #include "aux_stack.h"
 #include "graphics.h"
 #include "timers.h"
+#include "app_profile.h"
+#include "frame_pacing.h"
 #ifdef ESP_PLATFORM
 #include "aster_app_memory.h"
 #include "aster_pkg.h"
@@ -611,6 +613,9 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
 #endif
     wasm_module_t module = profile_ok
         ? wasm_runtime_load_ex(wasm_bytes, wasm_size, &load_args, error, sizeof(error)) : NULL;
+#if CONFIG_ASTER_APP_PROFILE
+    app_profile_sample(); /* Original AOT bytes plus the mapped code region. */
+#endif
     wasm_module_inst_t instance = NULL;
     wasm_exec_env_t env = NULL;
 #ifdef ASTER_REQUIRE_AOT
@@ -676,6 +681,9 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 #endif
     env = instance ? wasm_runtime_create_exec_env(instance, 65536) : NULL;
+#if CONFIG_ASTER_APP_PROFILE
+    app_profile_sample();
+#endif
     if (!env) {
         fprintf(stderr, "runtime: %s\n", error);
         goto cleanup;
@@ -706,6 +714,9 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
     uint32_t args[1] = {0};
     if (!call(instance, env, "aster_app_init", 0, args))
         goto cleanup;
+#if CONFIG_ASTER_APP_PROFILE
+    app_profile_sample();
+#endif
     if (args[0] != ASTER_OK) {
         fprintf(stderr, "aster_app_init rejected launch: %d\n", (int)(int32_t)args[0]);
         result = 1; /* An earlier handoff cannot turn a failed init into success. */
@@ -729,8 +740,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         goto cleanup;
     }
     bool paused = false;
-    int64_t next_frame_us = esp_timer_get_time();
-    uint32_t paced_fps = fps, frame_fraction = 0;
+    frame_pacer_t pace = frame_pacer_start(esp_timer_get_time(), fps);
     for (unsigned frame = 0;
          (!frame_limit || frame < frame_limit) && !exited && !atomic_load(&stop_requested);) {
         bool want_pause = atomic_load(&pause_requested);
@@ -740,6 +750,8 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
                 !call(instance, env, callback, 0, args))
                 goto cleanup;
             paused = want_pause;
+            if (!paused)
+                pace = frame_pacer_start(esp_timer_get_time(), fps);
             aster_idf_graphics_abort_frame();
             aster_idf_graphics_reset_touch();
 #ifdef ESP_PLATFORM
@@ -760,8 +772,6 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
             if (ui_hooks.tick)
                 ui_hooks.tick();
             vTaskDelay(pdMS_TO_TICKS(10));
-            next_frame_us = esp_timer_get_time();
-            frame_fraction = 0;
             continue;
         }
         aster_event_t *event = wasm_runtime_addr_app_to_native(instance, event_offset);
@@ -825,7 +835,8 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         event->size = sizeof(*event);
         event->version = 1;
         event->type = ASTER_EVENT_FRAME;
-        event->timestamp_ms = (uint64_t)esp_timer_get_time() / 1000;
+        uint64_t frame_start = esp_timer_get_time();
+        event->timestamp_ms = frame_start / 1000;
         event->u.frame.frame = frame;
 #if ASTER_APP_EXTENSION_PORT
         raster_batch_frame = false;
@@ -834,27 +845,12 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         if (!call(instance, env, "aster_app_event", 1, args))
             goto cleanup;
         frame++;
-        /* Pace the entire frame, including guest drawing and DMA submission.
-         * Sleeping a full period AFTER drawing caps a 10 ms scene at ~38 FPS
-         * despite its requested 60. Carry the fractional microseconds rather
-         * than truncating 60 Hz to 16 ms, and drop debt after an overrun. */
+        /* Include events, guest drawing and synchronous DMA in the period. */
         int64_t now = esp_timer_get_time();
-        if (paced_fps != fps) {
-            paced_fps = fps;
-            next_frame_us = now;
-            frame_fraction = 0;
-        }
-        next_frame_us += 1000000 / paced_fps;
-        frame_fraction += 1000000 % paced_fps;
-        if (frame_fraction >= paced_fps) {
-            next_frame_us++;
-            frame_fraction -= paced_fps;
-        }
-        int64_t remaining = next_frame_us - now;
-        if (remaining <= 0) {
-            next_frame_us = now;
-            frame_fraction = 0;
-        }
+#if CONFIG_ASTER_APP_PROFILE
+        app_profile_frame((uint64_t)now - frame_start, fps);
+#endif
+        int64_t remaining = frame_pacer_wait(&pace, now, fps);
         TickType_t ticks = remaining > 0 ? pdMS_TO_TICKS((uint32_t)(remaining / 1000)) : 0;
         /* Always yield for watchdog/stop handling, including overloaded APPs. */
 #if ASTER_APP_EXTENSION_PORT
@@ -883,6 +879,9 @@ guest_stop:
         goto cleanup;
     result = exited ? exit_code : atomic_load(&stop_requested) ? 0 : 124;
 cleanup:
+#if CONFIG_ASTER_APP_PROFILE
+    app_profile_sample();
+#endif
 #if CONFIG_ASTER_P4_BENCHMARK_ROWS
     if (bench_rows)
         aster_bench_rows_cleanup();
@@ -937,7 +936,13 @@ int aster_idf_run_installed(const char *path, const aster_launch_transfer_t *req
 {
     if (!request || !request->id[0] || !memchr(request->id, 0, sizeof(request->id)))
         return ASTER_EINVAL;
+#if CONFIG_ASTER_APP_PROFILE
+    app_profile_begin();
+#endif
     int result = run_wasm(path, request, permissions, 0);
+#if CONFIG_ASTER_APP_PROFILE
+    app_profile_end(result);
+#endif
 #ifdef ESP_PLATFORM
     if (result || aster_idf_stop_is_requested())
         aster_idf_begin_launch(NULL);

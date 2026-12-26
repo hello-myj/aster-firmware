@@ -4,7 +4,7 @@
 
 ## 现场基线与适用范围
 
-[P4C5 验证记录](p4c5-abi5-verification.zh-CN.md)记载的板型为 `osptek-p4-st7102`，ESP32-P4 v3.2。该轮仅切换过 OTA_0 的应用镜像，结束时恢复 ABI 4.7。没有本轮实机读取结果，也没有证据证明原有引导器支持回滚。本地既有 `build/abi5-p4-lab/sdkconfig` 中的 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` 未开启。仅替换应用无法给旧引导器增加回滚能力。
+[P4C5 验证记录](p4c5-abi5-verification.zh-CN.md)记载的板型为 `osptek-p4-st7102`，ESP32-P4 v3.2。首批只切换 OTA_0 应用镜像。后续[启动时序对照](p4-boot-analysis.zh-CN.md)另外核对了板上引导器并修复 EN 复位。原 ABI 4.7 与无商店 ABI 5.0 构建共用该时序修复，未启用 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`。只替换应用无法给普通引导器增加回滚能力。离线生成的回滚实验包不能用于这块普通配置的板。
 
 [板级分区表](../boards/osptek_p4/idf/partitions.csv)保持不变。
 

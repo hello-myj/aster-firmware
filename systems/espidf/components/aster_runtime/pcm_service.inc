@@ -9,6 +9,9 @@ static uint32_t pcm_serial, pcm_handle;
 static void pcm_release(void)
 {
     if (pcm_handle) {
+#if CONFIG_ASTER_APP_PROFILE
+        app_profile_pcm();
+#endif
         pcm_handle = 0;
         (void)aster_pcm_close();
     }
@@ -59,6 +62,9 @@ static int32_t service_pcm(wasm_exec_env_t env, uint32_t op, uint32_t handle,
     case ASTER_PCM_CLOSE: {
         if (size || capacity)
             return ASTER_EINVAL;
+#if CONFIG_ASTER_APP_PROFILE
+        app_profile_pcm();
+#endif
         int result = aster_pcm_close();
         if (!result)
             pcm_handle = 0;

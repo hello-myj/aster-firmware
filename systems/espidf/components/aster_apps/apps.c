@@ -2,6 +2,9 @@
 #include "aster_idf_apps.h"
 #include "aster_idf_runtime.h"
 #include "aster_idf_ui.h"
+#if CONFIG_ASTER_AUDIO && !defined(ASTER_IDF_HOST_TEST)
+#include "aster_idf_audio.h"
+#endif
 #include "aster_app_mgr.h"
 #include "aster_storage.h"
 #include "aster_pkg.h"
@@ -55,6 +58,9 @@ static void worker(void *registry_ready)
         ESP_LOGW("aster_apps", "Desktop unavailable: %d", ui);
     for (;;) {
         aster_power_poll();
+#if CONFIG_ASTER_AUDIO && !defined(ASTER_IDF_HOST_TEST)
+        aster_idf_audio_reap();
+#endif
         if (xQueueReceive(queue, &job, pdMS_TO_TICKS(aster_launcher_idle_wait_ms())) != pdTRUE) {
             aster_idf_ui_idle();
             continue;
@@ -344,6 +350,18 @@ int aster_idf_apps_command(int argc, char **argv)
         return aster_idf_request_pause(!strcmp(argv[2], "pause"));
     if (argc != 4)
         return ASTER_EINVAL;
+    if (!strcmp(argv[2], "info")) {
+        aster_app_rec_t rec;
+        if (!aster_app_mgr_find_snapshot(argv[3], &rec))
+            return ASTER_ENOENT;
+        /* Listing an installed package does not establish that it can run. */
+        int check = aster_app_mgr_check_launch(&rec);
+        printf("APP info id=%s version=%s slot=%d abi_compatible=%u aot=%u state=%u "
+               "permissions=0x%x launch_check=%d\n",
+               rec.id, rec.version, rec.code_slot, (unsigned)rec.abi_compatible,
+               (unsigned)rec.has_aot, (unsigned)rec.state, (unsigned)rec.perm_mask, check);
+        return 0;
+    }
     if (!strcmp(argv[2], "run") || !strcmp(argv[2], "start")) {
         int result = aster_idf_apps_launch(argv[3]);
         if (!result)

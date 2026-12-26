@@ -1,8 +1,33 @@
 """Compare the real optimized scaler with independent exact nearest sampling."""
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+
 from test_waveshare import ROOT, run_c
 
+
 class ScaleFit(unittest.TestCase):
+    def test_idf_scaled_flush_and_readback(self):
+        includes = ['systems/espidf/components/aster_runtime', 'contract/include',
+                    'common/package', 'modules/wamr/core/iwasm/include']
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            # The system UI entry point normally lives under ESP_PLATFORM.
+            source = (ROOT / includes[0] / 'graphics.c').read_text()
+            start = source.index('int aster_plat_display_write_at(')
+            end = source.index('int aster_plat_display_clear(', start)
+            (out / 'display_write.inc').write_text(source[start:end])
+            for p4 in (0, 1):
+                with self.subTest(osptek_p4=p4):
+                    exe = out / 'scale_fit'
+                    subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                                    '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-no-pie',
+                                    f'-DCONFIG_ASTER_BOARD_OSPTEK_P4={p4}', '-I' + directory,
+                                    *['-I' + str(ROOT / p) for p in includes],
+                                    ROOT / 'tests/scale_fit_host.c', '-o', exe], check=True)
+                    subprocess.run([exe], check=True, timeout=10)
+
     def test_exact_pixels_borders_pitch_and_byte_order(self):
         source=(ROOT/'platform/esp32s3/display.c').read_text()
         code=source[source.index('static void scale_fit_box('):source.index('static int scale_fit_send_front(')]
