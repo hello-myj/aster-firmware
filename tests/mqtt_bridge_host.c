@@ -2,88 +2,35 @@
 #define main mqtt_service_regression_main
 #include "mqtt_service_host.c"
 #undef main
-#include <aster/aster.h>
-#include "../systems/zephyr/services/aster_perms.h"
-#define CONFIG_ASTER_NET 1
 #define CONFIG_ASTER_HTTP 1
-#define IS_ENABLED(n) (n)
-#define zsock_inet_ntop inet_ntop
+#include "net_bridge_host.h"
 
-static void k_sleep(int n)
+static void broker_connect(guest *g, int h)
 {
-    host_now += n;
+    struct {
+        aster_net_status_hdr_t hdr;
+        aster_net_mqtt_status_t mqtt;
+    } st;
+    broker_packet(1);
+    wire("\x20", 1);
+    guest_status(g, h, ASTER_NET_PROTO_MQTT, &st, sizeof(st));
+    assert(st.hdr.proto_state == ASTER_MQTT_STATE_CONNACK);
+    assert(st.hdr.state_class == ASTER_NET_CLASS_CONNECTING);
+    wire("\x02\x00\x00", 3);
+    guest_status(g, h, ASTER_NET_PROTO_MQTT, &st, sizeof(st));
+    assert(st.hdr.proto_state == ASTER_MQTT_STATE_READY);
+    assert(st.hdr.state_class == ASTER_NET_CLASS_READY && !st.hdr.error && !st.mqtt.connack);
 }
-
-typedef struct aster_app_ctx {
-    uint64_t network_owner;
-    uint32_t permissions;
-} aster_app_ctx_t;
-
-typedef struct {
-    aster_app_ctx_t ctx;
-    uint8_t memory[8192];
-} guest;
-
-typedef guest *wasm_exec_env_t;
-typedef guest *wasm_module_inst_t;
-
-static aster_app_ctx_t *ctx_of(guest *g)
-{
-    return &g->ctx;
-}
-
-static bool aster_ctx_perm(aster_app_ctx_t *c, uint32_t b)
-{
-    return !!(c->permissions & b);
-}
-
-static guest *wasm_runtime_get_module_inst(guest *g)
-{
-    return g;
-}
-
-static bool wasm_runtime_get_app_addr_range(guest *g, uint32_t o, void *s, uint64_t *e)
-{
-    (void)g;
-    (void)s;
-    *e = 8192;
-    return o < 8192;
-}
-
-static void *wasm_runtime_addr_app_to_native(guest *g, uint32_t o)
-{
-    return g->memory + o;
-}
-
-#include "../systems/zephyr/runtime/aster_network_bridge.inc"
-#include "../systems/zephyr/runtime/aster_http_bridge.inc"
-#include "../systems/zephyr/runtime/aster_mqtt_bridge.inc"
 
 int main(void)
 {
-    (void)n_network_get_info;
-    (void)n_network_open;
-    (void)n_network_send;
-    (void)n_network_recv;
-    (void)n_network_status;
-    (void)n_network_cancel;
-    (void)n_network_close;
-    (void)n_http_request;
-    (void)n_http_status;
-    (void)n_http_read;
-    (void)n_http_header;
-    (void)n_http_cancel;
-    (void)n_http_close;
     signal(SIGPIPE, SIG_IGN);
     dns_mode = 1;
     struct aster_mqtt_snapshot rejected = {.tls_verify = 4};
     assert(mqtt_error(-EACCES, &rejected) == ASTER_ECERT);
     assert(mqtt_error(-EPROTO, NULL) == ASTER_EPROTO);
-    guest a = {0}, b = {0};
-    assert(n_mqtt_connect(&a, 100, 80) == ASTER_EPERM);
-    a.ctx.permissions = ASTER_PERM_WIFI;
-    assert(n_mqtt_recv(&a, 1, 100, 1176) == ASTER_EPERM);
-    a.ctx.permissions = b.ctx.permissions = ASTER_PERM_NET;
+    guest a = {0}, b = {.ctx.permissions = ASTER_PERM_NET};
+    grant_network(&a);
     broker = socket(AF_INET, SOCK_STREAM, 0);
     assert(broker >= 0);
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -94,63 +41,72 @@ int main(void)
     broker_port = ntohs(addr.sin_port);
     memcpy(a.memory + 200, "127.0.0.1", 9);
     memcpy(a.memory + 300, "bridge-test", 11);
-    aster_mqtt_options_t options = {.size = 80,
-                                    .version = 1,
-                                    .port = broker_port,
-                                    .timeout_ms = 10000,
-                                    .keepalive_s = 5,
-                                    .host = {200, 9},
-                                    .client_id = {300, 11}};
-    memcpy(a.memory + 101, &options, 80);
-    assert(n_mqtt_connect(&a, 101, 79) == ASTER_EINVAL);
-    assert(n_mqtt_connect(&a, 8190, 80) == ASTER_EINVAL);
-    options.version = 2;
-    memcpy(a.memory + 101, &options, 80);
-    assert(n_mqtt_connect(&a, 101, 80) == ASTER_EINVAL);
-    options.version = 1;
-    options.password = (aster_string_t){8190, 20};
-    memcpy(a.memory + 101, &options, 80);
-    assert(n_mqtt_connect(&a, 101, 80) == ASTER_EINVAL);
-    options.password = (aster_string_t){0, 0};
-    memcpy(a.memory + 101, &options, 80);
-    int h = n_mqtt_connect(&a, 101, 80);
+    struct {
+        aster_net_open_hdr_t hdr;
+        aster_net_mqtt_open_t mqtt;
+    } req = {.hdr = {.size = sizeof(req), .version = ASTER_NET_ABI_VERSION,
+                     .proto = ASTER_NET_PROTO_MQTT, .target = {200, 9},
+                     .port = broker_port, .timeout_ms = 10000},
+             .mqtt = {.keepalive_s = 5, .client_id = {300, 11}}};
+    assert(guest_open(&a, &req, sizeof(req) - 1) == ASTER_EINVAL);
+    assert(n_net_open(&a, 8190, sizeof(req)) == ASTER_EINVAL);
+    req.hdr.version++;
+    assert(guest_open(&a, &req, sizeof(req)) == ASTER_EINVAL);
+    req.hdr.version--;
+    req.hdr.flags = 8;
+    assert(guest_open(&a, &req, sizeof(req)) == ASTER_EINVAL);
+#ifdef ASTER_MQTT_TLS_TEST
+    req.hdr.flags = ASTER_MQTT_FLAG_TLS;
+#else
+    req.hdr.flags = 0;
+#endif
+    req.mqtt.password = (aster_string_t){8190, 20};
+    assert(guest_open(&a, &req, sizeof(req)) == ASTER_EINVAL);
+    req.mqtt.password = (aster_string_t){0};
+    int h = guest_open(&a, &req, sizeof(req));
     assert(h > 0);
     /* Host/client/options lifetime independent of guest after connect. */
-    memset(a.memory + 101, 0, 300);
-    connected(h);
-    assert(n_mqtt_status(&b, h, 501, 64) == ASTER_EBADF);
-    assert(n_mqtt_cancel(&b, h) == ASTER_EBADF);
-    assert(n_mqtt_close(&b, h) == ASTER_EBADF);
-    assert(n_mqtt_status(&a, h, 8190, 64) == ASTER_EINVAL);
-    assert(!n_mqtt_status(&a, h, 501, 68));
-    aster_mqtt_status_t status;
-    memcpy(&status, a.memory + 501, 64);
-    assert(status.size == 64 && status.version == 1 && status.state == 4 && !status.reserved);
+    memset(a.memory + OPEN_OFF, 0, 320);
+    broker_connect(&a, h);
+    assert(n_net_status(&b, h, STATUS_OFF, 72) == ASTER_EBADF);
+    assert(n_net_cancel(&b, h) == ASTER_EBADF);
+    assert(n_net_close(&b, h) == ASTER_EBADF);
+    assert(n_net_status(&a, h, 8190, 72) == ASTER_EINVAL);
     memcpy(a.memory + 200, "a", 1);
     memcpy(a.memory + 300, "binary\0ok", 9);
-    assert(n_mqtt_publish(&a, h, 200, 1, 8190, 10, 0, 0) == ASTER_EINVAL);
-    assert(n_mqtt_publish(&a, h, 200, 1, 300, 1025, 0, 0) == ASTER_EMSGSIZE);
-    assert(n_mqtt_publish(&a, h, 200, 1, 0, 0, 2, 0) == ASTER_EINVAL);
-    int op = n_mqtt_publish(&a, h, 200, 1, 300, 9, 1, 0);
+    aster_net_io_t io = {.size = sizeof(io), .version = ASTER_NET_ABI_VERSION,
+                         .name = {200, 1}, .data = {8190, 10}};
+    assert(guest_io(&a, h, ASTER_NET_OP_SEND, &io) == ASTER_EINVAL);
+    io.data = (aster_string_t){300, 1025};
+    assert(guest_io(&a, h, ASTER_NET_OP_SEND, &io) == ASTER_EMSGSIZE);
+    io.data = (aster_string_t){0};
+    io.flags = 2;
+    assert(guest_io(&a, h, ASTER_NET_OP_SEND, &io) == ASTER_EINVAL);
+    io.data = (aster_string_t){300, 9};
+    io.flags = 1;
+    int op = guest_io(&a, h, ASTER_NET_OP_SEND, &io);
     assert(op > 0);
     memset(a.memory + 300, 'x', 9);
-    assert(n_mqtt_operation(&a, h, op, 8190) == ASTER_EINVAL);
-    assert(n_mqtt_operation(&a, h, op, 701) == ASTER_EAGAIN);
+    io.aux = op;
+    io.required = UINT32_MAX;
+    assert(n_net_io(&a, h, ASTER_NET_OP_OPERATION, 8190, sizeof(io)) == ASTER_EINVAL);
+    assert(guest_io(&a, h, ASTER_NET_OP_OPERATION, &io) == ASTER_EAGAIN);
     unsigned id = broker_packet(3);
     uint8_t ack[] = {0x40, 2, id >> 8, id & 255};
     wire(ack, 4);
-    assert(!n_mqtt_operation(&a, h, op, 701));
-    int32_t error;
-    memcpy(&error, a.memory + 701, 4);
-    assert(!error);
-    assert(n_mqtt_operation(&a, h, op + 100, 701) == ASTER_ENOENT);
-    assert(n_mqtt_subscribe(&a, h, 200, 1, 2) == ASTER_EINVAL);
-    op = n_mqtt_subscribe(&a, h, 200, 1, 1);
+    assert(!guest_io(&a, h, ASTER_NET_OP_OPERATION, &io));
+    assert(!io.required);
+    io.aux += 100;
+    assert(guest_io(&a, h, ASTER_NET_OP_OPERATION, &io) == ASTER_ENOENT);
+    io.flags = 2;
+    assert(guest_io(&a, h, ASTER_NET_OP_SUBSCRIBE, &io) == ASTER_EINVAL);
+    io.flags = 1;
+    op = guest_io(&a, h, ASTER_NET_OP_SUBSCRIBE, &io);
     assert(op > 0);
     id = broker_packet(8);
     uint8_t suback[] = {0x90, 3, id >> 8, id & 255, 1};
     wire(suback, 5);
-    op = n_mqtt_unsubscribe(&a, h, 200, 1);
+    op = guest_io(&a, h, ASTER_NET_OP_UNSUBSCRIBE, &io);
     assert(op > 0);
     id = broker_packet(10);
     uint8_t unsuback[] = {0xb0, 2, id >> 8, id & 255};
@@ -159,18 +115,29 @@ int main(void)
     wire("\x30\x06\x00\x01"
          "a\0xy",
          8);
-    assert(n_mqtt_recv(&a, h, 8190, 1176) == ASTER_EINVAL);
-    assert(n_mqtt_recv(&a, h, 1001, 1175) == ASTER_EINVAL);
-    assert(!n_mqtt_recv(&a, h, 1001, 1180));
-    aster_mqtt_message_t m;
-    memcpy(&m, a.memory + 1001, sizeof(m));
-    assert(m.size == 1176 && m.version == 1 && m.topic_length == 1 && m.topic[0] == 'a');
-    assert(m.length == 3 && !memcmp(m.data, "\0xy", 3) && !m.flags && m.data[3] == 0);
-    assert(n_mqtt_recv(&a, h, 1001, 1176) == ASTER_EAGAIN);
-    assert(!n_mqtt_cancel(&a, h));
+    assert(n_net_io(&a, h, ASTER_NET_OP_RECV, 8190, sizeof(io)) == ASTER_EINVAL);
+    assert(n_net_io(&a, h, ASTER_NET_OP_RECV, IO_OFF, sizeof(io) - 1) == ASTER_EINVAL);
+    io.name = (aster_string_t){8190, ASTER_MQTT_TOPIC_LIMIT};
+    io.data = (aster_string_t){1200, ASTER_MQTT_PAYLOAD_LIMIT};
+    assert(guest_io(&a, h, ASTER_NET_OP_RECV, &io) == ASTER_EINVAL);
+    io.name.offset = IO_OFF - 1;
+    assert(guest_io(&a, h, ASTER_NET_OP_RECV, &io) == ASTER_EINVAL);
+    io.name.offset = 1001;
+    io.data.offset = 8190;
+    assert(guest_io(&a, h, ASTER_NET_OP_RECV, &io) == ASTER_EINVAL);
+    io.data.offset = IO_OFF;
+    assert(guest_io(&a, h, ASTER_NET_OP_RECV, &io) == ASTER_EINVAL);
+    io.data.offset = 1002;
+    assert(guest_io(&a, h, ASTER_NET_OP_RECV, &io) == ASTER_EINVAL);
+    io.data.offset = 1200;
+    assert(!guest_io(&a, h, ASTER_NET_OP_RECV, &io));
+    assert(io.port == 1 && a.memory[1001] == 'a' && !io.flags);
+    assert(io.required == 3 && !memcmp(a.memory + 1200, "\0xy", 3) && !a.memory[1203]);
+    assert(guest_io(&a, h, ASTER_NET_OP_RECV, &io) == ASTER_EAGAIN);
+    assert(!n_net_cancel(&a, h));
     pump();
-    assert(!n_mqtt_close(&a, h));
-    assert(n_mqtt_status(&a, h, 501, 64) == ASTER_EBADF);
+    assert(!n_net_close(&a, h));
+    assert(n_net_status(&a, h, STATUS_OFF, 72) == ASTER_EBADF);
     for (unsigned i = 0; i < 1600; ++i)
         pump();
     close(mqtt_peer);
@@ -179,10 +146,9 @@ int main(void)
     /* The runtime uses this same cleanup for stop/trap/init failure. */
     memcpy(a.memory + 200, "127.0.0.1", 9);
     memcpy(a.memory + 300, "bridge-test", 11);
-    memcpy(a.memory + 101, &options, 80);
-    h = n_mqtt_connect(&a, 101, 80);
+    h = guest_open(&a, &req, sizeof(req));
     assert(h > 0);
-    connected(h);
+    broker_connect(&a, h);
     uint64_t retired = a.ctx.network_owner;
     aster_native_release_network(&a.ctx);
     assert(!a.ctx.network_owner);
@@ -192,7 +158,7 @@ int main(void)
     close(mqtt_peer);
     mqtt_peer = -1;
     assert(!psram_live);
-    assert(n_mqtt_status(&a, h, 501, 64) == ASTER_EBADF && a.ctx.network_owner != retired);
+    assert(n_net_status(&a, h, STATUS_OFF, 72) == ASTER_EBADF && a.ctx.network_owner != retired);
     close(broker);
     free(worker_stack);
     free(http_stack);

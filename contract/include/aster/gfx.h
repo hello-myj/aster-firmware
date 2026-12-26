@@ -19,7 +19,7 @@
 #ifndef ASTER_GFX_ENGINE_ABI_H
 #define ASTER_GFX_ENGINE_ABI_H
 
-#include "types.h"
+#include "services.h"
 
 /* Fixed 24-byte command word (6 x u32). w[0].lo = op. Coordinates are
  * i16, sizes u16, colors RGB565 in a u16 field. Variable-length payloads
@@ -95,11 +95,8 @@ typedef enum {
  * memory offsets the firmware validates wholesale before rasterizing --
  * a bad range fails atomically with nothing drawn. Returns the number of
  * commands executed, or a negative aster_error_t. */
-ASTER_I("aster_gfx_exec") int32_t aster_gfx_exec(aster_handle_t surface,
-					   const aster_gfx_cmd_t *cmds, uint32_t n,
-					   const uint8_t *arena, uint32_t arena_len,
-					   uint32_t present_x, uint32_t present_y,
-					   uint32_t present_w, uint32_t present_h);
+ASTER_API(9, 1, 9, int32_t, aster_gfx_exec,
+	  (aster_handle_t surface, const aster_gfx_cmd_t *cmds, uint32_t n, const uint8_t *arena, uint32_t arena_len, uint32_t present_x, uint32_t present_y, uint32_t present_w, uint32_t present_h), (surface, cmds, n, arena, arena_len, present_x, present_y, present_w, present_h));
 
 /* Negotiated frame protocol v1 over the EXISTING gfx_exec import. Old hosts
  * reject n=UINT32_MAX with EINVAL: query first, map that to ENOTSUP. No
@@ -116,12 +113,14 @@ ASTER_I("aster_gfx_exec") int32_t aster_gfx_exec(aster_handle_t surface,
  * the transaction. Failed/cancelled DRAW never modifies Guest or panel.
  * Physical I/O failure during END may partly update the LCD (no hardware
  * page flip); EIO is reported, never claimed to be an optical rollback.
- * v1 bounds: one active frame/APP, <=153600 pixels, 256 batches,
+ * v1 bounds: one active frame/APP, <=230400 pixels (host may limit
+ * staging to the default 153600 pixels), 256 batches,
  * 8192 commands, 131072 arena bytes, 1000 ms from begin. */
 #define ASTER_GFX_FRAME_CONTROL UINT32_MAX
 #define ASTER_GFX_FRAME_MAGIC 0x47465231u
 #define ASTER_GFX_FRAME_VERSION 1u
-#define ASTER_GFX_FRAME_MAX_PIXELS 153600u
+#define ASTER_GFX_FRAME_DEFAULT_PIXELS 153600u
+#define ASTER_GFX_FRAME_MAX_PIXELS 230400u
 #define ASTER_GFX_FRAME_MAX_BATCHES 256u
 #define ASTER_GFX_FRAME_MAX_COMMANDS 8192u
 #define ASTER_GFX_FRAME_MAX_ARENA 131072u
@@ -169,23 +168,21 @@ typedef struct {
  * or a baked size became READY since the last call, 0 when the pipeline is
  * quiet. Continuous-render apps (games) repaint every frame anyway and can
  * ignore it. Never blocks; never returns an error. */
-ASTER_I("aster_gfx_fonts_pending") int32_t aster_gfx_fonts_pending(void);
+ASTER_API(9, 3, 0, int32_t, aster_gfx_fonts_pending, (void), ());
 
 /* Text advance width of a UTF-8 run at `px` (same snap rules as ASTER_GFX_TEXT),
  * in pixels, WITHOUT drawing: pure resident metric-table lookup when the
  * baked size is READY. Negative on error. */
-ASTER_I("aster_gfx_text_w") int32_t aster_gfx_text_w(uint32_t px, const char *utf8,
-					       uint32_t utf8_len);
+ASTER_API(9, 2, 3, int32_t, aster_gfx_text_w,
+	  (uint32_t px, const char *utf8, uint32_t utf8_len), (px, utf8, utf8_len));
 
 /* Load an image file (BMP/PNG/JPEG, fs-sandboxed path like aster_img_render)
  * into the firmware's sprite cache as packed RGB565, downscaled to fit
  * cap_w x cap_h. Returns ASTER_OK + *out_handle for ASTER_GFX_BMP*, or a
  * negative error. Handles own a bounded resource until free or APP exit.
  * Resource exhaustion returns an error; live handles are never evicted. */
-ASTER_I("aster_gfx_bmp_load") int32_t aster_gfx_bmp_load(const char *path, uint32_t path_len,
-						   uint32_t cap_w, uint32_t cap_h,
-						   uint32_t *out_handle,
-						   uint32_t *out_w, uint32_t *out_h);
-ASTER_I("aster_gfx_bmp_free") int32_t aster_gfx_bmp_free(uint32_t handle);
+ASTER_API(9, 4, 7, int32_t, aster_gfx_bmp_load,
+	  (const char *path, uint32_t path_len, uint32_t cap_w, uint32_t cap_h, uint32_t *out_handle, uint32_t *out_w, uint32_t *out_h), (path, path_len, cap_w, cap_h, out_handle, out_w, out_h));
+ASTER_API(9, 5, 1, int32_t, aster_gfx_bmp_free, (uint32_t handle), (handle));
 
 #endif /* ASTER_GFX_ENGINE_ABI_H */

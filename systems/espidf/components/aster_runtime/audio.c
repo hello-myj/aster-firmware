@@ -9,6 +9,7 @@
 #include "aster_platform.h"
 #include "aster_storage.h"
 #include "aster_perms.h"
+#include "aster_player_service.h"
 #include "files.h"
 #include <string.h>
 #include <errno.h>
@@ -17,6 +18,8 @@ extern bool aster_sysinfo_has_feature(uint32_t bit);
 typedef struct {
 	uint32_t audio_capture_handle;
 	uint32_t audio_stream_handle;
+	uint32_t mapped_permissions, file_permissions, player_permissions;
+	bool player_revoked;
 } aster_app_ctx_t;
 
 static aster_app_ctx_t context;
@@ -57,12 +60,13 @@ static int app_str(wasm_exec_env_t env, uint32_t off, uint32_t len, char *out, s
 
 static int sandbox_map(aster_app_ctx_t *ctx, const char *path, char *out, size_t size)
 {
-	(void)ctx;
+	uint32_t required = aster_idf_path_permissions(path);
+	if (!aster_idf_has_permission(required))
+		return -EPERM;
 	if (strchr(path, ':') || strchr(path, '\\'))
-		return ASTER_EPERM;
-	uint32_t permissions =
-	        ASTER_PERM_FS | (aster_idf_has_permission(ASTER_PERM_SD) ? ASTER_PERM_SD : 0);
-	return aster_storage_sandbox(out, size, aster_idf_app_identity(), path, permissions);
+		return -EPERM;
+	ctx->mapped_permissions = required;
+	return aster_storage_sandbox(out, size, aster_idf_app_identity(), path, required);
 }
 
 /* ============ audio (ABI 1.6 PCM, 1.7 volume/session, 1.8 MP3, 1.9 file) ============ */
@@ -253,7 +257,10 @@ static int32_t n_audio_start_file(wasm_exec_env_t env, uint32_t off, uint32_t le
 		return ASTER_EPERM;
 	}
 #if IS_ENABLED(CONFIG_ASTER_AUDIO)
-	return map_audio_err(aster_plat_audio_start_path(real));
+	int rc = aster_plat_audio_start_path(real);
+	if (!rc)
+		ctx->file_permissions = ctx->mapped_permissions;
+	return map_audio_err(rc);
 #else
 	ARG_UNUSED(real);
 	return ASTER_ENODEV;
@@ -274,10 +281,11 @@ static int32_t n_audio_effect_load(wasm_exec_env_t env, uint32_t off, uint32_t l
 	if (!ctx || !aster_ctx_perm(ctx, ASTER_PERM_FS)) {
 		return ASTER_EPERM;
 	}
-	if (app_str(env, off, len, apath, sizeof(apath)) < 0 ||
-	    sandbox_map(ctx, apath, real, sizeof(real)) != 0) {
+	if (app_str(env, off, len, apath, sizeof(apath)) < 0)
 		return ASTER_EINVAL;
-	}
+	int rc = sandbox_map(ctx, apath, real, sizeof(real));
+	if (rc)
+		return rc == -EPERM ? ASTER_EPERM : ASTER_EINVAL;
 #if IS_ENABLED(CONFIG_ASTER_AUDIO)
 	int handle = aster_plat_audio_effect_load(real);
 	return handle > 0 ? handle : map_audio_err(handle);
@@ -430,7 +438,10 @@ static int32_t n_audio_stop(wasm_exec_env_t env)
 		return e;
 	}
 #if IS_ENABLED(CONFIG_ASTER_AUDIO)
-	return map_audio_err(aster_plat_audio_stop());
+	int rc = aster_plat_audio_stop();
+	if (!rc)
+		context.file_permissions = 0;
+	return map_audio_err(rc);
 #else
 	return ASTER_ENODEV;
 #endif
@@ -509,49 +520,95 @@ static int32_t n_audio_get_lyrics(wasm_exec_env_t env, uint32_t off, uint32_t si
 #endif
 }
 
+void aster_idf_audio_revoke(uint32_t revoked)
+{
+	if ((revoked & ASTER_PERM_MIC) && context.audio_capture_handle) {
+		(void)aster_device_audio_capture_close(context.audio_capture_handle);
+		context.audio_capture_handle = 0;
+	}
+	if (context.file_permissions & revoked) {
+		/* The original file may already have yielded to a compressed stream,
+		 * an idle session (zero bytes), or an effects-only mixer (one byte). */
+		uint32_t total = 0;
+		if (!context.audio_stream_handle &&
+		    !aster_plat_audio_get_state(NULL, &total, NULL, NULL) && total > 1)
+			(void)aster_plat_audio_stop();
+		context.file_permissions = 0;
+	}
+	if (context.player_permissions & revoked) {
+		aster_player_request_t stop = {
+			.size = sizeof(stop), .version = 1, .command = ASTER_PLAYER_STOP};
+		(void)aster_player_service_control(&stop);
+		context.player_permissions = 0;
+		context.player_revoked = true;
+	}
+}
+
 void aster_idf_audio_cleanup(void)
 {
 	aster_native_release_audio_stream(&context);
 	aster_plat_audio_stop();
 	aster_plat_audio_effect_reset();
+	memset(&context, 0, sizeof(context));
 }
 
-#include "aster_player_native.inc"
-static NativeSymbol symbols[] = {
-        {"aster_player_bt_list", (void *)n_player_bt_list, "(ii)i", NULL},
-        {"aster_player_get_info", (void *)n_player_get_info, "(ii)i", NULL},
-        {"aster_player_control", (void *)n_player_control, "(ii)i", NULL},
-        {"aster_audio_get_info", (void *)n_audio_get_info, "(ii)i", NULL},
-        {"aster_audio_get_lyrics", (void *)n_audio_get_lyrics, "(ii)i", NULL},
-        {"aster_audio_get_state", (void *)n_audio_get_state, "(ii)i", NULL},
-        {"aster_audio_get_volume", (void *)n_audio_get_volume, "()i", NULL},
-        {"aster_audio_effect_load", (void *)n_audio_effect_load, "(ii)i", NULL},
-        {"aster_audio_effect_load_memory", (void *)n_audio_effect_load_memory, "(ii)i", NULL},
-        {"aster_audio_effect_play", (void *)n_audio_effect_play, "(i)i", NULL},
-        {"aster_audio_effect_play_ex", (void *)n_audio_effect_play_ex, "(iii)i", NULL},
-        {"aster_audio_effect_set_params", (void *)n_audio_effect_set_params, "(iii)i", NULL},
-        {"aster_audio_effect_stop", (void *)n_audio_effect_stop, "(ii)i", NULL},
-        {"aster_audio_effect_unload", (void *)n_audio_effect_unload, "(i)i", NULL},
-        {"aster_audio_pause", (void *)n_audio_pause, "()i", NULL},
-        {"aster_audio_capture_open", (void *)n_audio_capture_open, "(ii)i", NULL},
-        {"aster_audio_capture_read", (void *)n_audio_capture_read, "(iii)i", NULL},
-        {"aster_audio_capture_finish", (void *)n_audio_capture_finish, "(i)i", NULL},
-        {"aster_audio_capture_close", (void *)n_audio_capture_close, "(i)i", NULL},
-        {"aster_audio_record", (void *)n_audio_record, "(ii)i", NULL},
-        {"aster_audio_resume", (void *)n_audio_resume, "()i", NULL},
-        {"aster_audio_seek", (void *)n_audio_seek, "(i)i", NULL},
-        {"aster_audio_set_volume", (void *)n_audio_set_volume, "(i)i", NULL},
-        {"aster_audio_start_file", (void *)n_audio_start_file, "(ii)i", NULL},
-        {"aster_audio_stream_open", (void *)n_audio_stream_open, "(i)i", NULL},
-        {"aster_audio_stream_write", (void *)n_audio_stream_write, "(iii)i", NULL},
-        {"aster_audio_stream_finish", (void *)n_audio_stream_finish, "(i)i", NULL},
-        {"aster_audio_stream_status", (void *)n_audio_stream_status, "(iii)i", NULL},
-        {"aster_audio_stream_close", (void *)n_audio_stream_close, "(i)i", NULL},
-        {"aster_audio_stop", (void *)n_audio_stop, "()i", NULL},
-};
-
-NativeSymbol *aster_idf_audio_symbols(uint32_t *n)
+/* Track successful PLAY_FILE requests from this VM only. The player bridge
+ * passes its validated, sandboxed request here, never shared guest memory.
+ * SEEK can reopen even a finished file, so retire it until the next open. */
+static int player_control(const aster_player_request_t *request)
 {
-	*n = sizeof(symbols) / sizeof(symbols[0]);
-	return symbols;
+	if (request->command == ASTER_PLAYER_SEEK) {
+		if (context.player_revoked)
+			return ASTER_EBADF;
+		if (context.player_permissions && !aster_idf_has_permission(context.player_permissions))
+			return ASTER_EPERM;
+	}
+	int rc = aster_player_service_control(request);
+	if (!rc && request->command == ASTER_PLAYER_PLAY_FILE) {
+		context.player_permissions = context.mapped_permissions;
+		context.player_revoked = false;
+	}
+	return rc;
+}
+
+#define aster_player_service_control player_control
+#include "aster_player_native.inc"
+#undef aster_player_service_control
+#include "services.h"
+
+int32_t aster_idf_svc_audio(SVC_PARAMS)
+{
+    switch (route) {
+    SVC_CASE(2, aster_player_bt_list, n_player_bt_list);
+    SVC_CASE(2, aster_player_get_info, n_player_get_info);
+    SVC_CASE(2, aster_player_control, n_player_control);
+    SVC_CASE(2, aster_audio_get_info, n_audio_get_info);
+    SVC_CASE(2, aster_audio_get_lyrics, n_audio_get_lyrics);
+    SVC_CASE(2, aster_audio_get_state, n_audio_get_state);
+    SVC_CASE(0, aster_audio_get_volume, n_audio_get_volume);
+    SVC_CASE(2, aster_audio_effect_load, n_audio_effect_load);
+    SVC_CASE(2, aster_audio_effect_load_memory, n_audio_effect_load_memory);
+    SVC_CASE(1, aster_audio_effect_play, n_audio_effect_play);
+    SVC_CASE(3, aster_audio_effect_play_ex, n_audio_effect_play_ex);
+    SVC_CASE(3, aster_audio_effect_set_params, n_audio_effect_set_params);
+    SVC_CASE(2, aster_audio_effect_stop, n_audio_effect_stop);
+    SVC_CASE(1, aster_audio_effect_unload, n_audio_effect_unload);
+    SVC_CASE(0, aster_audio_pause, n_audio_pause);
+    SVC_CASE(2, aster_audio_capture_open, n_audio_capture_open);
+    SVC_CASE(3, aster_audio_capture_read, n_audio_capture_read);
+    SVC_CASE(1, aster_audio_capture_finish, n_audio_capture_finish);
+    SVC_CASE(1, aster_audio_capture_close, n_audio_capture_close);
+    SVC_CASE(2, aster_audio_record, n_audio_record);
+    SVC_CASE(0, aster_audio_resume, n_audio_resume);
+    SVC_CASE(1, aster_audio_seek, n_audio_seek);
+    SVC_CASE(1, aster_audio_set_volume, n_audio_set_volume);
+    SVC_CASE(2, aster_audio_start_file, n_audio_start_file);
+    SVC_CASE(1, aster_audio_stream_open, n_audio_stream_open);
+    SVC_CASE(3, aster_audio_stream_write, n_audio_stream_write);
+    SVC_CASE(1, aster_audio_stream_finish, n_audio_stream_finish);
+    SVC_CASE(3, aster_audio_stream_status, n_audio_stream_status);
+    SVC_CASE(1, aster_audio_stream_close, n_audio_stream_close);
+    SVC_CASE(0, aster_audio_stop, n_audio_stop);
+    default: return ASTER_ENOTSUP;
+    }
 }

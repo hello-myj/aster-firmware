@@ -2,7 +2,7 @@
 #ifndef ASTER_APP_H
 #define ASTER_APP_H
 
-#include "types.h"
+#include "services.h"
 #include "event.h"
 
 /*
@@ -28,15 +28,39 @@
 #endif
 
 /* Ask the Runtime to tear the app down (returns nothing; app is stopped). */
-ASTER_I("aster_app_exit") void aster_app_exit(int32_t code);
+#if defined(__wasm32__)
+static inline void aster_app_exit(int32_t code) { (void)aster_svc_exit(code); }
+#else
+void aster_app_exit(int32_t code);
+#endif
 
 /* Frame pacing: request N fps for ASTER_EVENT_FRAME (default 30, max 60). */
-ASTER_I("aster_app_set_framerate") int32_t aster_app_set_framerate(uint32_t fps);
+ASTER_API(3, 5, 1, int32_t, aster_app_set_framerate, (uint32_t fps), (fps));
 
-/* Milliseconds since app start (u64 split into lo/hi halves). */
-ASTER_I("aster_time_now_ms") uint32_t aster_time_now_ms(void);
+/* Monotonic milliseconds, modulo 2^32. */
+#if defined(__wasm32__)
+static inline uint32_t aster_time_now_ms(void)
+{
+	return (uint32_t)aster_sys_call(ASTER_ROUTE(ASTER_SVC_CORE, ASTER_SVC_NOW_MS), 0, 0, 0, 0, 0);
+}
+#else
+uint32_t aster_time_now_ms(void);
+#endif
 
 /* Log: level = aster_log_level_t, msg = utf-8 bytes (no NUL needed). */
-ASTER_I("aster_log") void aster_log(uint32_t level, const char *msg, uint32_t len);
+#if defined(__wasm32__)
+static inline void aster_log(uint32_t level, const char *msg, uint32_t len)
+{
+	while (len) {
+		uint32_t n = len > 256 ? 256 : len;
+		if (ASTER_BUFFER(aster_sys_call, ASTER_SVC_CORE, ASTER_SVC_LOG, level, msg, n, 0, 0) < 0)
+			break;
+		msg += n;
+		len -= n;
+	}
+}
+#else
+void aster_log(uint32_t level, const char *msg, uint32_t len);
+#endif
 
 #endif /* ASTER_APP_H */

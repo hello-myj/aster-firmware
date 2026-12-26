@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class OldPackages(unittest.TestCase):
-    def test_real_parser_accepts_frozen_ast_and_rejects_wrong_version(self):
+    def test_real_parser_rejects_frozen_ast_and_accepts_current_candidates(self):
         pkg = (ROOT / 'systems/zephyr/services/aster_pkg.c').read_text()
         impl = pkg[
             pkg.index('static void package_diagnostic(') : pkg.index(
@@ -34,11 +34,14 @@ class OldPackages(unittest.TestCase):
             + impl
             + r'''
 int main(int argc,char **argv) {
- for(int i=1;i<argc;i++) {
+ int frozen=atoi(argv[1]);
+ for(int i=2;i<argc;i++) {
   FILE *f=fopen(argv[i],"rb");assert(f);assert(!fseek(f,0,SEEK_END));long n=ftell(f);rewind(f);
   unsigned char *p=malloc(n);assert(p);assert(fread(p,1,n,f)==(size_t)n);assert(!fclose(f));
   aster_manifest_t m;const uint8_t *wasm,*aot;size_t wl,al;uint32_t at;
-  assert(aster_pkg_parse(p,n,&m,&wasm,&wl,&aot,&al,&at)==ASTER_EABI);
+  int result=aster_pkg_parse(p,n,&m,&wasm,&wl,&aot,&al,&at);
+  if(i-2 < frozen) assert(result==ASTER_EABI);
+  else assert(result==ASTER_OK && wl>0 && al>0 && at==ASTER_AOT_TARGET_XTENSA);
   p[4]=99;assert(aster_pkg_parse(p,n,&m,0,0,0,0,0)==ASTER_ECORRUPT);free(p);
  }
  return 0;
@@ -75,4 +78,4 @@ int main(int argc,char **argv) {
             items = json.loads((base / 'manifest.json').read_text())['packages']
             paths = [str(base / i['file']) for i in items]
             paths.extend(json.loads(os.environ.get('ASTER_COMPAT_PACKAGES', '[]')))
-            subprocess.run([str(exe), *paths], check=True, timeout=10)
+            subprocess.run([str(exe), str(len(items)), *paths], check=True, timeout=10)

@@ -20,6 +20,7 @@ class WebSocketTests(unittest.TestCase):
                 '-Wextra',
                 '-Werror',
                 '-g',
+                '-no-pie',
                 '-fsanitize=address,undefined',
             ]
             if tls:
@@ -55,3 +56,6 @@ class WebSocketTests(unittest.TestCase):
 
     def test_bridge_guest_boundaries(self):
         self.build_run('ws_bridge_host.c')
+
+    def test_bridge_wss_headers(self):
+        self.build_run('ws_bridge_host.c', True)

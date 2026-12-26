@@ -20,6 +20,9 @@
 #define ASTER_PERM_WIFI    (1u << 4)
 #define ASTER_PERM_NET     (1u << 5)
 #define ASTER_PERM_CLI     (1u << 6)
+#define ASTER_PERM_PCM     (1u << 7)
+#define ASTER_PERM_MIC     (1u << 8)
+#define ASTER_PERM_CAMERA  (1u << 9)
 
 /* Map a permission token to its bit (0 if unknown). */
 static inline uint32_t aster_perm_bit(const char *name)
@@ -41,6 +44,9 @@ static inline uint32_t aster_perm_bit(const char *name)
 	}
 	if (!strcmp(name, "net")) return ASTER_PERM_NET;
 	if (!strcmp(name, "cli")) return ASTER_PERM_CLI;
+	if (!strcmp(name, "pcm")) return ASTER_PERM_PCM;
+	if (!strcmp(name, "mic")) return ASTER_PERM_MIC;
+	if (!strcmp(name, "camera")) return ASTER_PERM_CAMERA;
 	return 0;
 }
 

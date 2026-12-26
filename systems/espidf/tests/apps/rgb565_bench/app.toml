@@ -2,8 +2,8 @@
 id = "test.p4.rgb565bench"
 name = "RGB565 frame benchmark"
 version = "1.0.0"
-abi = "4.2.0"
-abi_min = "4.2"
+abi = "5.0.0"
+abi_min = "5.0"
 aot = true
 optimize = "O2"
 initial_memory = 1048576

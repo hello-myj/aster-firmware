@@ -62,6 +62,12 @@ config ASTER_P4_AUTORUN_DIAGNOSTIC
     help
         Normally boot directly to the desktop. Run the SD root diagnostic
         explicitly with 'aster app diagnostic' when checking the hardware.
+config ASTER_TOUCH_INJECTION
+    bool "Enable serial touch injection for the foreground app (development only)"
+    default n
+    help
+        Allow the serial console to queue synthetic app touches using
+        'aster app touch'. Keep disabled on production devices.
 config ASTER_SIGNATURE_VERIFY
     bool "Verify package signatures"
     default n

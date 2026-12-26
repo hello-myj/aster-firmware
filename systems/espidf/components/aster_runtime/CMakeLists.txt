@@ -39,6 +39,14 @@ idf_component_register(
 
 idf_component_get_property(ASTER_WAMR_LIB wamr COMPONENT_LIB)
 target_include_directories(${ASTER_WAMR_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../port")
+if(CONFIG_IDF_TARGET_ESP32P4 OR CONFIG_IDF_TARGET_ESP32S31)
+    # Compile AOT admission and native calls against the actual WAMR configuration.
+    target_sources(${ASTER_WAMR_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../port/service_invoke.c")
+endif()
+if(CONFIG_IDF_TARGET_ESP32P4)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=wasm_runtime_invoke_native")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ASTER_IDF_DIRECT_GATES=1)
+endif()
 target_sources(${COMPONENT_LIB} PRIVATE ${ASTER_SETUP_SERVICE_SOURCES})
 if(CONFIG_ASTER_P4_BENCHMARK_ROWS)
     target_sources(${COMPONENT_LIB} PRIVATE "bench_rows.c" "bench_bsp.c" "bench_bsp_geom.cpp")

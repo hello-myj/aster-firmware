@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(ROOT / "tools"))
 from p4_aot import interruptible_wasm
+from export_contract import abi_version
 
 
 def main():
@@ -213,10 +214,13 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
         for directory in includes + [
             component,
             out,
+            ROOT / "systems/shared/port",
+            ROOT / "common/graphics",
             ROOT / "contract/include",
             ROOT / "modules/wamr/core/iwasm/include",
         ]:
             headers.update(directory.rglob("*.h"))
+            headers.update(directory.rglob("*.inc"))
         digest = hashlib.sha256(json.dumps(flags).encode())
         for header in sorted(headers):
             digest.update(str(header).encode())
@@ -467,7 +471,7 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
                         "version": "1.0.0",
                         "product": "aster",
                         "target_id": "riscv",
-                        "abi": {"min": "4.2", "target": "4.2.0"},
+                        "abi": {"min": abi_version().rsplit(".", 1)[0], "target": abi_version()},
                         "permissions": ["fs", "kv", "appmgr"],
                     }
                 ).encode()
@@ -498,6 +502,21 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
                 env={**os.environ, "ASTER_TEST_SD_ROOT": sd},
             )
     (out / "valid.wasm").write_bytes(module())
+    watchdog_runner = [
+        (
+            str(fixture / "watchdog_mock.c")
+            if arg == str(out / "main.c")
+            else str(out / "watchdog-runner") if arg == str(out / "runner") else arg
+        )
+        for arg in compile_command
+    ]
+    watchdog_runner += [
+        "-Wl,--wrap=clock_gettime",
+        "-Wl,--wrap=wasm_runtime_call_wasm",
+        "-Wl,--wrap=wasm_runtime_terminate",
+    ]
+    subprocess.run(watchdog_runner, check=True)
+    subprocess.run([str(out / "watchdog-runner"), str(out / "valid.wasm")], check=True, timeout=8)
     (out / "bad.wasm").write_bytes(b"not-a-wasm-module")
     for name, expected in (("valid.wasm", 0), ("bad.wasm", 1), ("missing.wasm", 2)):
         result = subprocess.run([str(out / "runner"), str(out / name)])

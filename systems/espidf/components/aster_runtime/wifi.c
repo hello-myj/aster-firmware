@@ -121,19 +121,19 @@ static int32_t saved(wasm_exec_env_t env, uint32_t off, uint32_t cap)
     return 0;
 }
 
-static NativeSymbol symbols[] = {
-    {"aster_wifi_scan_start", (void *)scan, "()i", NULL},
-    {"aster_wifi_scan_results", (void *)results, "(ii)i", NULL},
-    {"aster_wifi_connect", (void *)connect, "(iiii)i", NULL},
-    {"aster_wifi_disconnect", (void *)disconnect, "()i", NULL},
-    {"aster_wifi_reconnect", (void *)reconnect, "()i", NULL},
-    {"aster_wifi_forget", (void *)forget, "()i", NULL},
-    {"aster_wifi_status", (void *)status, "(ii)i", NULL},
-    {"aster_wifi_get_saved_ssid", (void *)saved, "(ii)i", NULL},
-};
+#include "services.h"
 
-NativeSymbol *aster_idf_wifi_symbols(uint32_t *n)
+int32_t aster_idf_svc_wifi(SVC_PARAMS)
 {
-    *n = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    switch (route) {
+    SVC_CASE(0, aster_wifi_scan_start, scan);
+    SVC_CASE(2, aster_wifi_scan_results, results);
+    SVC_CASE(4, aster_wifi_connect, connect);
+    SVC_CASE(0, aster_wifi_disconnect, disconnect);
+    SVC_CASE(0, aster_wifi_reconnect, reconnect);
+    SVC_CASE(0, aster_wifi_forget, forget);
+    SVC_CASE(2, aster_wifi_status, status);
+    SVC_CASE(2, aster_wifi_get_saved_ssid, saved);
+    default: return ASTER_ENOTSUP;
+    }
 }

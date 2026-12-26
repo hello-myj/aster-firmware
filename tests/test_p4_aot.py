@@ -12,7 +12,7 @@ class P4AOT(unittest.TestCase):
     def test_runtime_rejects_portable_code_before_starting_vm(self):
         source = (ROOT / "systems/espidf/components/aster_runtime/runtime.c").read_text()
         guard = source[source.index("#ifdef ASTER_REQUIRE_AOT"):
-                       source.index("#ifdef ESP_PLATFORM\n    aster_idf_files_context")]
+                       source.index("    RuntimeInitArgs init =")]
         run_c(r'''
 #include <assert.h>
 #include <stdint.h>

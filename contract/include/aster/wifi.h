@@ -10,7 +10,7 @@
 #ifndef ASTER_WIFI_H
 #define ASTER_WIFI_H
 
-#include "types.h"
+#include "services.h"
 
 #define ASTER_WIFI_SSID_MAX 32
 #define ASTER_WIFI_AP_MAX   16
@@ -70,29 +70,28 @@ typedef struct {
 } aster_wifi_info_t;
 
 /* Queue one scan. Returns ASTER_EBUSY if another Wi-Fi operation is active. */
-ASTER_I("aster_wifi_scan_start") int32_t aster_wifi_scan_start(void);
+ASTER_API(13, 1, 0, int32_t, aster_wifi_scan_start, (void), ());
 
 /* Returns AP count on success, ASTER_EAGAIN while scanning, ASTER_ENOENT
  * before the first completed scan. Results are sorted by RSSI, strongest first. */
-ASTER_I("aster_wifi_scan_results") int32_t aster_wifi_scan_results(
-	aster_wifi_ap_info_t *out, uint32_t capacity);
+ASTER_API(13, 2, 2, int32_t, aster_wifi_scan_results,
+	  (aster_wifi_ap_info_t *out, uint32_t capacity), (out, capacity));
 
 /* Queue a 2.4 GHz personal/open-network connection. An empty password selects
  * an open AP. Credentials are saved only after a successful connection. */
-ASTER_I("aster_wifi_connect") int32_t aster_wifi_connect(
-	const char *ssid, uint32_t ssid_len,
-	const char *password, uint32_t password_len);
-ASTER_I("aster_wifi_disconnect") int32_t aster_wifi_disconnect(void);
-ASTER_I("aster_wifi_reconnect") int32_t aster_wifi_reconnect(void);
-ASTER_I("aster_wifi_forget") int32_t aster_wifi_forget(void);
+ASTER_API(13, 3, 4, int32_t, aster_wifi_connect,
+	  (const char *ssid, uint32_t ssid_len, const char *password, uint32_t password_len), (ssid, ssid_len, password, password_len));
+ASTER_API(13, 4, 0, int32_t, aster_wifi_disconnect, (void), ());
+ASTER_API(13, 5, 0, int32_t, aster_wifi_reconnect, (void), ());
+ASTER_API(13, 6, 0, int32_t, aster_wifi_forget, (void), ());
 
 /* Fill current link and operation state. `size` must be at least the v1
  * prefix through `last_result`; larger caller buffers are supported. */
-ASTER_I("aster_wifi_status") int32_t aster_wifi_status(
-	aster_wifi_info_t *status, uint32_t size);
+ASTER_API(13, 7, 2, int32_t, aster_wifi_status,
+	  (aster_wifi_info_t *status, uint32_t size), (status, size));
 
 /* Copy the saved SSID including NUL. Returns ASTER_ENOENT if none is saved. */
-ASTER_I("aster_wifi_get_saved_ssid") int32_t aster_wifi_get_saved_ssid(
-	char *out, uint32_t capacity);
+ASTER_API(13, 8, 2, int32_t, aster_wifi_get_saved_ssid,
+	  (char *out, uint32_t capacity), (out, capacity));
 
 #endif /* ASTER_WIFI_H */

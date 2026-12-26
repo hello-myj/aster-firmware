@@ -39,10 +39,12 @@ static int32_t get_time(wasm_exec_env_t env, uint32_t off, uint32_t size)
     return 0;
 }
 
-static NativeSymbol symbols[] = {{"aster_time_get", (void *)get_time, "(ii)i", NULL}};
+#include "services.h"
 
-NativeSymbol *aster_idf_clock_symbols(uint32_t *count)
+int32_t aster_idf_svc_clock(SVC_PARAMS)
 {
-    *count = 1;
-    return symbols;
+    switch (route) {
+    SVC_CASE(2, aster_time_get, get_time);
+    default: return ASTER_ENOTSUP;
+    }
 }

@@ -2,7 +2,7 @@
 #ifndef ASTER_GFX_ACCEL_H
 #define ASTER_GFX_ACCEL_H
 
-#include "types.h"
+#include "services.h"
 
 #define ASTER_GFX_ACCEL_VERSION 1u
 #define ASTER_GFX_ACCEL_RASTER565 (1u << 0)
@@ -93,16 +93,16 @@ typedef struct {
 
 /* ENOTSUP when the installed firmware has no backend. Other failures, including
  * ENOMEM, also allow the caller to draw the same tile using its software path. */
-ASTER_I("aster_gfx_accel_get_info")
-int32_t aster_gfx_accel_get_info(aster_gfx_accel_info_t *info, uint32_t size);
+ASTER_API(14, 1, 2, int32_t, aster_gfx_accel_get_info,
+	  (aster_gfx_accel_info_t *info, uint32_t size), (info, size));
 
-ASTER_I("aster_gfx_accel_render")
-int32_t aster_gfx_accel_render(const aster_gfx_accel_tile_t *tile, uint32_t size);
+ASTER_API(14, 2, 2, int32_t, aster_gfx_accel_render,
+	  (const aster_gfx_accel_tile_t *tile, uint32_t size), (tile, size));
 
 /* Synchronously render exactly two tiles described by a tightly packed array.
  * Their color/depth output ranges must be disjoint. Both tiles are published
  * only after both finish successfully. Unsupported devices return ENOTSUP. */
-ASTER_I("aster_gfx_accel_render_batch")
-int32_t aster_gfx_accel_render_batch(const aster_gfx_accel_tile_t *tiles, uint32_t count);
+ASTER_API(14, 3, 2, int32_t, aster_gfx_accel_render_batch,
+	  (const aster_gfx_accel_tile_t *tiles, uint32_t count), (tiles, count));
 
 #endif

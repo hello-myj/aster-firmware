@@ -68,18 +68,42 @@ static void app_log(wasm_exec_env_t env, uint32_t level, uint32_t offset, uint32
 #define ASTER_APP_EXTENSION_PORT 0
 #include "../shared/port/app_extensions.inc"
 
+#include "../shared/port/service_dispatch.h"
+
+static uint32_t host_operations(uint32_t sid)
+{
+    switch (sid) {
+    case ASTER_SVC_CORE:
+    case ASTER_SVC_RASTER: return UINT32_MAX;
+    case ASTER_SVC_SYSTEM: return 0x36; /* No system info on this runner. */
+    case ASTER_SVC_GRAPHICS: return 1u << (ASTER_OP_aster_display_count & 255);
+    default: return 0;
+    }
+}
+#define SVC_PORT_MASK host_operations
+
+static int32_t service_invoke(SVC_PARAMS)
+{
+    switch (route) {
+    SVC_CASE(2, aster_gfx_accel_get_info, n_gfx_accel_info);
+    SVC_CASE(2, aster_gfx_accel_render, n_gfx_accel_render);
+    SVC_CASE(2, aster_gfx_accel_render_batch, n_gfx_accel_render_batch);
+    SVC_CASE(4, aster_cli_exec, n_cli_exec);
+    SVC_CASE(0, aster_system_get_abi_version, abi_version);
+    SVC_CASE(1, aster_system_has_feature, has_feature);
+    SVC_CASE(1, aster_app_set_framerate, set_framerate);
+    SVC_CASE(0, aster_display_count, display_count);
+    default: return ASTER_ENOTSUP;
+    }
+}
+
+#define SVC_TIME now_ms
+#define SVC_LOG app_log
+#define SVC_EXIT app_exit
+#include "../shared/port/service_dispatch.inc"
+
 static NativeSymbol symbols[] = {
-    {"aster_gfx_accel_get_info", (void *)n_gfx_accel_info, "(ii)i", NULL},
-    {"aster_gfx_accel_render", (void *)n_gfx_accel_render, "(ii)i", NULL},
-    {"aster_gfx_accel_render_batch", (void *)n_gfx_accel_render_batch, "(ii)i", NULL},
-    {"aster_cli_exec", (void *)n_cli_exec, "(iiii)i", NULL},
-    {"aster_system_get_abi_version", (void *)abi_version, "()i", NULL},
-    {"aster_system_has_feature", (void *)has_feature, "(i)i", NULL},
-    {"aster_log", (void *)app_log, "(iii)", NULL},
-    {"aster_time_now_ms", (void *)now_ms, "()i", NULL},
-    {"aster_app_exit", (void *)app_exit, "(i)", NULL},
-    {"aster_app_set_framerate", (void *)set_framerate, "(i)i", NULL},
-    {"aster_display_count", (void *)display_count, "()i", NULL},
+    ASTER_DOMAIN_MAP(NATIVE_GATE)
 };
 
 static int call(wasm_module_inst_t instance, wasm_exec_env_t env, const char *name, uint32_t count,

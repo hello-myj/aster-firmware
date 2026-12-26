@@ -8,6 +8,10 @@ import tempfile
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from make_smoke import ROOT
+import sys
+
+sys.path.insert(0, str(ROOT / "tools"))
+from export_contract import abi_version
 
 
 def main():
@@ -141,7 +145,7 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
                     "version": "1.0.0",
                     "product": "aster",
                     "target_id": "riscv",
-                    "abi": {"min": "4.2", "target": "4.2.0"},
+                    "abi": {"min": abi_version().rsplit(".", 1)[0], "target": abi_version()},
                     "permissions": [],
                 }
             ).encode()

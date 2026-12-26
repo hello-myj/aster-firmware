@@ -33,6 +33,11 @@ int main(void) {
  assert(aster_transfer_package_path("/SD:/../test.ast",mapped,sizeof(mapped)));
  assert(aster_transfer_package_path("/SD:/test\\bad.ast",mapped,sizeof(mapped)));
  assert(aster_transfer_package_path("/SD:/test.ast",mapped,3));
+ assert(aster_transfer_staged_path("/SD:/test.ast",mapped,sizeof(mapped)));
+ assert(aster_transfer_staged_path("/SD:/aster/install/test.ast",mapped,sizeof(mapped)));
+ assert(aster_transfer_staged_path("/SD:/aster/install/abc.ast",mapped,sizeof(mapped)));
+ assert(aster_transfer_staged_path("/SD:/aster/install/0123456789abcdef01234567.ast.part",mapped,sizeof(mapped)));
+ assert(!aster_transfer_staged_path("/SD:/aster/install/0123456789abcdef01234567.ast",mapped,sizeof(mapped)));
  assert(aster_transfer_crc32(0,(const uint8_t *)"123456789",9)==0xcbf43926);
  uint32_t c=aster_transfer_crc32(0,(const uint8_t *)"1234",4);
  assert(aster_transfer_crc32(c,(const uint8_t *)"56789",5)==0xcbf43926);
@@ -66,6 +71,12 @@ int main(void) {
  FILE *f=fopen(part,"wb");assert(f && fwrite(data,1,sizeof(data),f)==sizeof(data));fclose(f);
  ch=(channel){0};assert(!aster_transfer_receive(file,sizeof(data),crc,sizeof(data),&io));
  assert(!strcmp(ch.last,"OK") && !ch.acks);expect_file(file,data,sizeof(data));
- unlink(file);rmdir(dir);return 0;
+ assert(aster_transfer_discard(file,0,crc)==-EINVAL);
+ assert(aster_transfer_discard(file,sizeof(data)-1,crc)==-EBADMSG);
+ assert(aster_transfer_discard(file,sizeof(data),crc^1)==-EBADMSG);
+ expect_file(file,data,sizeof(data));
+ assert(!aster_transfer_discard(file,sizeof(data),crc));
+ assert(access(file,F_OK) && aster_transfer_discard(file,sizeof(data),crc)==-ENOENT);
+ rmdir(dir);return 0;
 }
 ''')

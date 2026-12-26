@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MIT */
 #include "files.h"
-#include "aster_kv.h"
 #include <aster/aster.h>
 #include "aster_storage.h"
 #include "aster_perms.h"
@@ -8,27 +7,16 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
-static char app_id[64];
-static uint32_t permissions, serial;
-
-bool aster_idf_has_permission(uint32_t bit)
-{
-    return (permissions & bit) != 0;
-}
-
-const char *aster_idf_app_identity(void)
-{
-    return app_id;
-}
+static uint32_t serial;
 
 static struct {
-    uint32_t handle;
+    uint32_t handle, required;
     bool writable, readable;
     struct fs_file_t file;
 } files[8];
 
 static struct {
-    uint32_t handle;
+    uint32_t handle, required;
     bool pending;
     struct fs_dir_t dir;
     struct fs_dirent entry;
@@ -96,10 +84,16 @@ static int string(wasm_exec_env_t env, uint32_t off, uint32_t len, char *out, si
     return 0;
 }
 
-int aster_idf_resolve_path(wasm_exec_env_t env, uint32_t off, uint32_t len, bool write,
-                           char out[256])
+uint32_t aster_idf_path_permissions(const char *path)
 {
-    if (!(permissions & ASTER_PERM_FS))
+    bool sd = !strncmp(path, "/sd", 3) && (!path[3] || path[3] == '/');
+    return ASTER_PERM_FS | (sd ? ASTER_PERM_SD : 0);
+}
+
+static int resolve_path(wasm_exec_env_t env, uint32_t off, uint32_t len, bool write,
+                        char out[256], uint32_t *required)
+{
+    if (!aster_idf_has_permission(ASTER_PERM_FS))
         return ASTER_EPERM;
     char path[160];
     int r = string(env, off, len, path, sizeof(path));
@@ -110,38 +104,38 @@ int aster_idf_resolve_path(wasm_exec_env_t env, uint32_t off, uint32_t len, bool
     if (write && (aster_storage_is_music_path(path) ||
                   (!strncmp(path, "/assets", 7) && (!path[7] || path[7] == '/'))))
         return ASTER_EPERM;
-    r = aster_storage_sandbox(out, 256, app_id, path, permissions);
+    uint32_t need = aster_idf_path_permissions(path);
+    if (!aster_idf_has_permission(need))
+        return ASTER_EPERM;
+    if (required)
+        *required = need;
+    r = aster_storage_sandbox(out, 256, aster_idf_app_identity(), path, need);
     return error(r);
 }
 
-void aster_idf_files_context(const char *id, uint32_t perms)
+int aster_idf_resolve_path(wasm_exec_env_t env, uint32_t off, uint32_t len, bool write,
+                           char out[256])
 {
-    strncpy(app_id, id, sizeof(app_id) - 1);
-    app_id[sizeof(app_id) - 1] = 0;
-    permissions = perms;
+    return resolve_path(env, off, len, write, out, NULL);
 }
 
-void aster_idf_files_cleanup(void)
+void aster_idf_files_revoke(uint32_t revoked)
 {
     for (unsigned i = 0; i < 8; i++)
-        if (files[i].handle) {
+        if (files[i].handle && (files[i].required & revoked)) {
             fs_close(&files[i].file);
             memset(files + i, 0, sizeof(files[i]));
         }
     for (unsigned i = 0; i < 4; i++)
-        if (dirs[i].handle) {
+        if (dirs[i].handle && (dirs[i].required & revoked)) {
             fs_closedir(&dirs[i].dir);
             memset(dirs + i, 0, sizeof(dirs[i]));
         }
-    permissions = 0;
-    app_id[0] = 0;
 }
 
 static uint32_t handle(bool directory)
 {
-    if (++serial > 0x00ffffffu)
-        serial = 1;
-    return serial | (directory ? ASTER_HTYPE_DIR : ASTER_HTYPE_FILE);
+    return ++serial | (directory ? ASTER_HTYPE_DIR : ASTER_HTYPE_FILE);
 }
 
 static int find_file(uint32_t h)
@@ -172,7 +166,8 @@ static int32_t open_file(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32
     if (!guest(env, out, 4))
         return ASTER_EINVAL;
     char path[256];
-    int r = aster_idf_resolve_path(env, off, len, write || (flags & ASTER_FS_O_CREAT), path);
+    uint32_t required;
+    int r = resolve_path(env, off, len, write || (flags & ASTER_FS_O_CREAT), path, &required);
     if (r)
         return r;
     int index = -1;
@@ -181,7 +176,7 @@ static int32_t open_file(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32
             index = i;
             break;
         }
-    if (index < 0)
+    if (index < 0 || serial == 0x00ffffffu)
         return ASTER_ENOSPC;
     int f = (flags & 1) ? FS_O_READ : 0;
     if (write)
@@ -194,10 +189,23 @@ static int32_t open_file(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32
         f |= FS_O_APPEND;
     fs_file_t_init(&files[index].file);
     r = fs_open(&files[index].file, path, f);
+    /* Installation creates /data, but /cache and user subdirectories are
+     * lazy. Only create parents after a failed create, never on a read. */
+    if (r == -ENOENT && (f & FS_O_CREATE)) {
+        char *slash = strrchr(path, '/');
+        if (slash && slash > path && slash[-1] != ':' && slash[1]) {
+            *slash = '\0';
+            r = aster_storage_mkdir_p(path);
+            *slash = '/';
+            if (!r)
+                r = fs_open(&files[index].file, path, f);
+        }
+    }
     if (r)
         return error(r);
     uint32_t h = handle(false);
     files[index].handle = h;
+    files[index].required = required;
     files[index].writable = write;
     files[index].readable = (flags & 1) != 0;
     memcpy(guest(env, out, 4), &h, 4);
@@ -209,7 +217,7 @@ static int32_t read_file(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_t
     int i = find_file(h);
     if (i < 0)
         return ASTER_EBADF;
-    if (!files[i].readable)
+    if (!files[i].readable || !aster_idf_has_permission(files[i].required))
         return ASTER_EPERM;
     if (!len)
         return 0;
@@ -224,7 +232,7 @@ static int32_t write_file(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_
     int i = find_file(h);
     if (i < 0)
         return ASTER_EBADF;
-    if (!files[i].writable)
+    if (!files[i].writable || !aster_idf_has_permission(files[i].required))
         return ASTER_EPERM;
     if (!len)
         return 0;
@@ -240,6 +248,8 @@ static int32_t seek_file(wasm_exec_env_t env, uint32_t h, int32_t off, uint32_t 
     int i = find_file(h);
     if (i < 0)
         return ASTER_EBADF;
+    if (!aster_idf_has_permission(files[i].required))
+        return ASTER_EPERM;
     if (whence > 2)
         return ASTER_EINVAL;
     return error(fs_seek(&files[i].file, off, whence));
@@ -296,7 +306,8 @@ static int32_t open_dir(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_
     if (!guest(env, out, 4))
         return ASTER_EINVAL;
     char path[256];
-    int r = aster_idf_resolve_path(env, off, len, false, path);
+    uint32_t required;
+    int r = resolve_path(env, off, len, false, path, &required);
     if (r)
         return r;
     int i = -1;
@@ -305,7 +316,7 @@ static int32_t open_dir(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_
             i = j;
             break;
         }
-    if (i < 0)
+    if (i < 0 || serial == 0x00ffffffu)
         return ASTER_ENOSPC;
     fs_dir_t_init(&dirs[i].dir);
     r = fs_opendir(&dirs[i].dir, path);
@@ -313,6 +324,7 @@ static int32_t open_dir(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_
         return error(r);
     uint32_t h = handle(true);
     dirs[i].handle = h;
+    dirs[i].required = required;
     dirs[i].pending = false;
     memcpy(guest(env, out, 4), &h, 4);
     return 0;
@@ -324,6 +336,8 @@ static int32_t next_dir(wasm_exec_env_t env, uint32_t h, uint32_t out, uint32_t 
     int i = find_dir(h);
     if (i < 0)
         return ASTER_EBADF;
+    if (!aster_idf_has_permission(dirs[i].required))
+        return ASTER_EPERM;
     if (!cap || !guest(env, out, cap) || !guest(env, is_dir, 4))
         return ASTER_EINVAL;
     struct fs_dirent *entry = &dirs[i].entry;
@@ -361,7 +375,7 @@ static int32_t close_dir(wasm_exec_env_t env, uint32_t h)
 
 static int key(wasm_exec_env_t env, uint32_t off, uint32_t len, char out[49])
 {
-    if (!(permissions & ASTER_PERM_KV))
+    if (!aster_idf_has_permission(ASTER_PERM_KV))
         return ASTER_EPERM;
     int r = string(env, off, len, out, 49);
     if (r)
@@ -383,7 +397,7 @@ static int32_t kv_set(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t 
         return ASTER_EINVAL;
     if (size > 65536)
         return ASTER_EINVAL;
-    return error(aster_kv_set(app_id, k, p, size));
+    return error(aster_kv_set(aster_idf_app_identity(), k, p, size));
 }
 
 static int32_t kv_get(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t value, uint32_t cap)
@@ -396,7 +410,7 @@ static int32_t kv_get(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t 
     if (cap && !p)
         return ASTER_EINVAL;
     size_t got = 0;
-    r = aster_kv_get(app_id, k, p, cap, &got);
+    r = aster_kv_get(aster_idf_app_identity(), k, p, cap, &got);
     return r ? error(r) : (int)got;
 }
 
@@ -404,28 +418,28 @@ static int32_t kv_delete(wasm_exec_env_t env, uint32_t off, uint32_t len)
 {
     char k[49];
     int r = key(env, off, len, k);
-    return r ? r : error(aster_kv_delete(app_id, k));
+    return r ? r : error(aster_kv_delete(aster_idf_app_identity(), k));
 }
 
-static NativeSymbol symbols[] = {
-    {"aster_fs_open", (void *)open_file, "(iiii)i", NULL},
-    {"aster_fs_read", (void *)read_file, "(iii)i", NULL},
-    {"aster_fs_write", (void *)write_file, "(iii)i", NULL},
-    {"aster_fs_seek", (void *)seek_file, "(iii)i", NULL},
-    {"aster_fs_close", (void *)close_file, "(i)i", NULL},
-    {"aster_fs_mkdir", (void *)make_dir, "(ii)i", NULL},
-    {"aster_fs_unlink", (void *)unlink_file, "(ii)i", NULL},
-    {"aster_fs_stat", (void *)stat_file, "(iiii)i", NULL},
-    {"aster_fs_opendir", (void *)open_dir, "(iii)i", NULL},
-    {"aster_fs_dir_next", (void *)next_dir, "(iiii)i", NULL},
-    {"aster_fs_closedir", (void *)close_dir, "(i)i", NULL},
-    {"aster_kv_set", (void *)kv_set, "(iiii)i", NULL},
-    {"aster_kv_get", (void *)kv_get, "(iiii)i", NULL},
-    {"aster_kv_delete", (void *)kv_delete, "(ii)i", NULL},
-};
+#include "services.h"
 
-NativeSymbol *aster_idf_file_symbols(uint32_t *count)
+int32_t aster_idf_svc_files(SVC_PARAMS)
 {
-    *count = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    switch (route) {
+    SVC_CASE(4, aster_fs_open, open_file);
+    SVC_CASE(3, aster_fs_read, read_file);
+    SVC_CASE(3, aster_fs_write, write_file);
+    SVC_CASE(3, aster_fs_seek, seek_file);
+    SVC_CASE(1, aster_fs_close, close_file);
+    SVC_CASE(2, aster_fs_mkdir, make_dir);
+    SVC_CASE(2, aster_fs_unlink, unlink_file);
+    SVC_CASE(4, aster_fs_stat, stat_file);
+    SVC_CASE(3, aster_fs_opendir, open_dir);
+    SVC_CASE(4, aster_fs_dir_next, next_dir);
+    SVC_CASE(1, aster_fs_closedir, close_dir);
+    SVC_CASE(4, aster_kv_set, kv_set);
+    SVC_CASE(4, aster_kv_get, kv_get);
+    SVC_CASE(2, aster_kv_delete, kv_delete);
+    default: return ASTER_ENOTSUP;
+    }
 }

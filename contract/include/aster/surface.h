@@ -2,7 +2,7 @@
 #ifndef ASTER_SURFACE_H
 #define ASTER_SURFACE_H
 
-#include "types.h"
+#include "services.h"
 
 /* aster_surface_desc_t.flags */
 /* Ask for a panel-order streaming canvas instead of an app-visible buffer.
@@ -59,23 +59,21 @@ typedef struct {
 	uint32_t flags;   /* ASTER_SURFACE_F_*; what the firmware granted */
 } aster_surface_buffer_t;
 
-ASTER_I("aster_surface_create") int32_t aster_surface_create(const aster_surface_desc_t *desc,
-						       uint32_t desc_size, aster_handle_t *out);
-ASTER_I("aster_surface_destroy") int32_t aster_surface_destroy(aster_handle_t surface);
-ASTER_I("aster_surface_acquire") int32_t aster_surface_acquire(aster_handle_t surface,
-							 aster_surface_buffer_t *buf, uint32_t buf_size);
+ASTER_API(9, 7, 3, int32_t, aster_surface_create,
+	  (const aster_surface_desc_t *desc, uint32_t desc_size, aster_handle_t *out), (desc, desc_size, out));
+ASTER_API(9, 8, 1, int32_t, aster_surface_destroy, (aster_handle_t surface), (surface));
+ASTER_API(9, 9, 3, int32_t, aster_surface_acquire,
+	  (aster_handle_t surface, aster_surface_buffer_t *buf, uint32_t buf_size), (surface, buf, buf_size));
 /* Copy the current buffer content to the display (format conversion if needed). */
-ASTER_I("aster_surface_present") int32_t aster_surface_present(aster_handle_t surface);
+ASTER_API(9, 10, 1, int32_t, aster_surface_present, (aster_handle_t surface), (surface));
 
 /* ABI 1.4: push a rectangular dirty region straight from `src` (app linear
  * memory, RGB565, row pitch src_pitch pixels) to the display at (x,y). The
  * surface handle only carries format/bounds checks -- src need NOT be the
  * surface buffer, which is what lets a partial-rendering UI toolkit stream
  * its draw buffers without a full-frame staging copy. Requires surface
- * format ASTER_PIXEL_RGB565; region must fit the surface. Apps importing this
- * MUST declare abi_min >= 1.4 (older firmware rejects at install). */
-ASTER_I("aster_surface_flush") int32_t aster_surface_flush(aster_handle_t surface, const void *src,
-						    uint32_t x, uint32_t y, uint32_t w,
-						    uint32_t h, uint32_t src_pitch);
+ * format ASTER_PIXEL_RGB565; region must fit the surface. */
+ASTER_API(9, 11, 7, int32_t, aster_surface_flush,
+	  (aster_handle_t surface, const void *src, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t src_pitch), (surface, src, x, y, w, h, src_pitch));
 
 #endif /* ASTER_SURFACE_H */

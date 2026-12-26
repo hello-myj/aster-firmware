@@ -43,6 +43,7 @@
 #include <zephyr/multi_heap/shared_multi_heap.h>
 #include <aster/aster.h>
 #include "wasm_export.h"
+#include "../../shared/port/guest_lifecycle.h"
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
 LOG_MODULE_REGISTER(aster_rt, LOG_LEVEL_INF);
@@ -448,6 +449,8 @@ static int ctx_load(aster_app_ctx_t *ctx, const aster_app_rec_t *rec)
 		ctx->img = NULL;
 		return -EINVAL;
 	}
+	if (!aster_guest_admit(ctx->module))
+		return ASTER_EABI;
 
 	if (load_args.wasm_binary_freeable &&
 	    wasm_runtime_is_underlying_binary_freeable(ctx->module)) {
@@ -561,16 +564,20 @@ static int call_fn(aster_app_ctx_t *ctx, void *func, uint32_t argc, uint32_t *re
 
 static void deliver_event(aster_app_ctx_t *ctx, const aster_event_t *ev)
 {
-	void *native = NULL;
-	uint32_t offset =
-	        (uint32_t)wasm_runtime_module_malloc(ctx->module_inst, sizeof(*ev), &native);
-	if (!offset || !native) {
-		return; /* app OOM: drop event */
+	aster_watchdog_begin(ctx->id, ASTER_CB_EVENT);
+	if (!ctx->event_offset)
+		ctx->event_offset = aster_guest_event_slot(ctx->module_inst);
+	void *native = ctx->event_offset ?
+	        wasm_runtime_addr_app_to_native(ctx->module_inst, ctx->event_offset) : NULL;
+	if (!native) {
+		(void)aster_watchdog_end();
+		ctx->crashed = ctx->quit = true;
+		LOG_ERR("no event storage for %s", ctx->id);
+		return;
 	}
 	memcpy(native, ev, sizeof(*ev));
 
-	uint32_t argv[1] = {offset};
-	aster_watchdog_begin(ctx->id, ASTER_CB_EVENT);
+	uint32_t argv[1] = {ctx->event_offset};
 	bool ok = wasm_runtime_call_wasm(ctx->exec_env, ctx->f_event, 1, argv);
 	int late = aster_watchdog_end();
 	if (!ok || late) {
@@ -579,7 +586,6 @@ static void deliver_event(aster_app_ctx_t *ctx, const aster_event_t *ev)
 		snprintf(ex, sizeof(ex), "%s",
 		         detail ? detail : (late ? "callback deadline exceeded" : "?"));
 		wasm_runtime_clear_exception(ctx->module_inst);
-		wasm_runtime_module_free(ctx->module_inst, offset);
 		/* aster_app_exit aborts the in-flight call: that is a clean stop */
 		if (!ctx->exit_clean) {
 			LOG_ERR("ASTER_TRAP %s: %s", ctx->id, ex);
@@ -588,7 +594,6 @@ static void deliver_event(aster_app_ctx_t *ctx, const aster_event_t *ev)
 		ctx->quit = true;
 		return;
 	}
-	wasm_runtime_module_free(ctx->module_inst, offset);
 }
 
 /* pending lifecycle callbacks to run on the app thread (WAMR calls must
@@ -1318,13 +1323,6 @@ static int app_start_common(const char *id, bool wait_ready)
 		ret = ASTER_EBUSY;
 		goto out;
 	}
-	if (rec->abi_major != ASTER_ABI_MAJOR) {
-		LOG_ERR("abi mismatch: 需用新 SDK 重编 (device %u app %u)",
-		        (unsigned)ASTER_ABI_MAJOR, rec->abi_major);
-		ret = ASTER_EABI;
-		goto out;
-	}
-
 	ret = aster_app_mgr_check_launch(rec);
 	if (ret)
 		goto out;
@@ -1509,9 +1507,13 @@ int aster_runtime_handoff(const char *id)
 	if (!strcmp(current->id, id)) {
 		return ASTER_EINVAL;
 	}
-	if (!aster_app_mgr_find(id)) {
+	aster_app_rec_t target;
+	if (!aster_app_mgr_find_snapshot(id, &target)) {
 		return ASTER_ENOENT;
 	}
+	int err = aster_app_mgr_check_launch(&target);
+	if (err)
+		return err;
 	k_mutex_lock(&app_lock, K_FOREVER);
 	strncpy(relaunch_id, id, sizeof(relaunch_id) - 1);
 	relaunch_id[sizeof(relaunch_id) - 1] = 0;

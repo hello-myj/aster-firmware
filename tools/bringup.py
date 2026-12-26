@@ -15,6 +15,7 @@ def main():
     parser.add_argument("board", choices=["osptek-p4"])
     parser.add_argument("command", choices=["build", "menuconfig", "flash", "monitor"])
     parser.add_argument("--port", help="Serial device (flash/monitor only)")
+    parser.add_argument("--build-dir", type=Path, help="Isolate an alternate build and sdkconfig")
     parser.add_argument("--revision", choices=["v3", "pre3"], default="v3",
                         help="P4 silicon family; default v3 per current OSPTEK core documentation")
     args = parser.parse_args()
@@ -26,6 +27,8 @@ def main():
     project = ROOT / "boards/osptek_p4/idf"
     build = ROOT / ("build/osptek-p4" if args.revision == "v3" else "build/osptek-p4-pre3")
     defaults = str(project / "sdkconfig.defaults") + ";" + str(project / ("sdkconfig." + args.revision))
+    if args.build_dir:
+        build = args.build_dir.resolve()
     command = [sys.executable, idf, "-C", str(project), "-B", str(build),
                "-DSDKCONFIG=" + str(build / "sdkconfig"),
                "-DSDKCONFIG_DEFAULTS=" + defaults]

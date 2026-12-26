@@ -3018,108 +3018,121 @@ static uint32_t n_memcpy(wasm_exec_env_t env, uint32_t dest, uint32_t src, uint3
 #define APP_PERMITTED(env, bit) aster_ctx_perm(ctx_of(env), bit)
 #include "../../shared/port/app_extensions.inc"
 
+#include "../../shared/port/service_dispatch.h"
+
+static int32_t service_invoke(SVC_PARAMS)
+{
+    switch (route) {
+    SVC_CASE(2, aster_gfx_accel_get_info, n_gfx_accel_info);
+    SVC_CASE(2, aster_gfx_accel_render, n_gfx_accel_render);
+    SVC_CASE(2, aster_gfx_accel_render_batch, n_gfx_accel_render_batch);
+    SVC_CASE(4, aster_cli_exec, n_cli_exec);
+    SVC_CASE(2, aster_player_bt_list, n_player_bt_list);
+    SVC_CASE(2, aster_player_get_info, n_player_get_info);
+    SVC_CASE(2, aster_player_control, n_player_control);
+    SVC_CASE(1, aster_app_set_framerate, n_set_framerate);
+    SVC_CASE(0, aster_appmgr_count, n_appmgr_count);
+    SVC_CASE(3, aster_appmgr_list, n_appmgr_list);
+    SVC_CASE(2, aster_appmgr_start, n_appmgr_start);
+    SVC_CASE(4, aster_appmgr_install, n_appmgr_install);
+    SVC_CASE(2, aster_system_get_info, n_system_get_info);
+    SVC_CASE(2, aster_appmgr_uninstall, n_appmgr_uninstall);
+    SVC_CASE(2, aster_audio_get_info, n_audio_get_info);
+    SVC_CASE(2, aster_audio_get_lyrics, n_audio_get_lyrics);
+    SVC_CASE(2, aster_audio_get_state, n_audio_get_state);
+    SVC_CASE(0, aster_audio_get_volume, n_audio_get_volume);
+    SVC_CASE(2, aster_audio_effect_load, n_audio_effect_load);
+    SVC_CASE(2, aster_audio_effect_load_memory, n_audio_effect_load_memory);
+    SVC_CASE(1, aster_audio_effect_play, n_audio_effect_play);
+    SVC_CASE(3, aster_audio_effect_play_ex, n_audio_effect_play_ex);
+    SVC_CASE(3, aster_audio_effect_set_params, n_audio_effect_set_params);
+    SVC_CASE(2, aster_audio_effect_stop, n_audio_effect_stop);
+    SVC_CASE(1, aster_audio_effect_unload, n_audio_effect_unload);
+    SVC_CASE(0, aster_audio_pause, n_audio_pause);
+    SVC_CASE(2, aster_audio_capture_open, n_audio_capture_open);
+    SVC_CASE(3, aster_audio_capture_read, n_audio_capture_read);
+    SVC_CASE(1, aster_audio_capture_finish, n_audio_capture_finish);
+    SVC_CASE(1, aster_audio_capture_close, n_audio_capture_close);
+    SVC_CASE(2, aster_audio_record, n_audio_record);
+    SVC_CASE(0, aster_audio_resume, n_audio_resume);
+    SVC_CASE(1, aster_audio_seek, n_audio_seek);
+    SVC_CASE(1, aster_audio_set_volume, n_audio_set_volume);
+    SVC_CASE(2, aster_audio_start_file, n_audio_start_file);
+    SVC_CASE(1, aster_audio_stream_open, n_audio_stream_open);
+    SVC_CASE(3, aster_audio_stream_write, n_audio_stream_write);
+    SVC_CASE(1, aster_audio_stream_finish, n_audio_stream_finish);
+    SVC_CASE(3, aster_audio_stream_status, n_audio_stream_status);
+    SVC_CASE(1, aster_audio_stream_close, n_audio_stream_close);
+    SVC_CASE(0, aster_audio_stop, n_audio_stop);
+    SVC_CASE(0, aster_display_count, n_display_count);
+    SVC_CASE(3, aster_display_get_info, n_display_get_info);
+    SVC_CASE(1, aster_fs_closedir, n_fs_closedir);
+    SVC_CASE(1, aster_fs_close, n_fs_close);
+    SVC_CASE(4, aster_fs_dir_next, n_fs_dir_next);
+    SVC_CASE(2, aster_fs_mkdir, n_fs_mkdir);
+    SVC_CASE(4, aster_fs_open, n_fs_open);
+    SVC_CASE(3, aster_fs_opendir, n_fs_opendir);
+    SVC_CASE(3, aster_fs_read, n_fs_read);
+    SVC_CASE(3, aster_fs_seek, n_fs_seek);
+    SVC_CASE(4, aster_fs_stat, n_fs_stat);
+    SVC_CASE(2, aster_fs_unlink, n_fs_unlink);
+    SVC_CASE(3, aster_fs_write, n_fs_write);
+    SVC_CASE(4, aster_img_probe, n_img_probe);
+    SVC_CASE(4, aster_img_render, n_img_render);
+    SVC_CASE(2, aster_input_get_info, n_input_get_info);
+    SVC_CASE(2, aster_input_keys_state, n_input_keys_state);
+    SVC_CASE(2, aster_imu_get_info, n_imu_get_info);
+    SVC_CASE(2, aster_imu_read, n_imu_sample_read);
+    SVC_CASE(2, aster_accel_read, n_accel_read);
+    SVC_CASE(2, aster_gyro_read, n_gyro_read);
+    SVC_CASE(2, aster_cam_info, n_cam_info);
+    SVC_CASE(2, aster_cam_read, n_cam_read);
+    SVC_CASE(2, aster_input_touch, n_input_touch);
+    SVC_CASE(2, aster_kv_delete, n_kv_delete);
+    SVC_CASE(4, aster_kv_get, n_kv_get);
+    SVC_CASE(4, aster_kv_set, n_kv_set);
+    SVC_CASE(3, aster_surface_acquire, n_surface_acquire);
+    SVC_CASE(3, aster_surface_create, n_surface_create);
+    SVC_CASE(1, aster_surface_destroy, n_surface_destroy);
+    SVC_DRAW(7, aster_surface_flush, n_surface_flush);
+    SVC_CASE(1, aster_surface_present, n_surface_present);
+    SVC_DRAW(9, aster_gfx_exec, n_gfx_exec);
+    SVC_CASE(3, aster_gfx_text_w, n_gfx_text_w);
+    SVC_CASE(0, aster_gfx_fonts_pending, n_gfx_fonts_pending);
+    SVC_DRAW(7, aster_gfx_bmp_load, n_gfx_bmp_load);
+    SVC_CASE(1, aster_gfx_bmp_free, n_gfx_bmp_free);
+    SVC_CASE(0, aster_system_get_abi_version, n_system_get_abi);
+    SVC_CASE(1, aster_system_has_feature, n_system_has_feature);
+    SVC_CASE(2, aster_time_get, n_time_get);
+    SVC_CASE(4, aster_timer_create, n_timer_create);
+    SVC_CASE(1, aster_timer_destroy, n_timer_destroy);
+    SVC_CASE(4, aster_wifi_connect, n_wifi_connect);
+    SVC_CASE(0, aster_wifi_disconnect, n_wifi_disconnect);
+    SVC_CASE(0, aster_wifi_forget, n_wifi_forget);
+    SVC_CASE(2, aster_wifi_get_saved_ssid, n_wifi_get_saved_ssid);
+    SVC_CASE(0, aster_wifi_reconnect, n_wifi_reconnect);
+    SVC_CASE(2, aster_wifi_scan_results, n_wifi_scan_results);
+    SVC_CASE(2, aster_net_info, n_net_info);
+    SVC_CASE(2, aster_net_open, n_net_open);
+    SVC_CASE(4, aster_net_io, n_net_io);
+    SVC_CASE(3, aster_net_status, n_net_status);
+    SVC_CASE(1, aster_net_cancel, n_net_cancel);
+    SVC_CASE(1, aster_net_close, n_net_close);
+    SVC_CASE(0, aster_wifi_scan_start, n_wifi_scan_start);
+    SVC_CASE(2, aster_wifi_status, n_wifi_status);
+    default: return ASTER_ENOTSUP;
+    }
+}
+
+#define SVC_TIME n_time_now_ms
+#define SVC_PERMISSION(env, bit) aster_ctx_perm(ctx_of(env), bit)
+#define SVC_LOG n_log
+#define SVC_EXIT n_app_exit
+#include "../../shared/port/service_dispatch.inc"
+
 static NativeSymbol syms[] = {
-    {"aster_gfx_accel_get_info", (void *)n_gfx_accel_info, "(ii)i", NULL},
-    {"aster_gfx_accel_render", (void *)n_gfx_accel_render, "(ii)i", NULL},
-    {"aster_gfx_accel_render_batch", (void *)n_gfx_accel_render_batch, "(ii)i", NULL},
-    {"aster_cli_exec", (void *)n_cli_exec, "(iiii)i", NULL},
-        {"aster_player_bt_list", (void *)n_player_bt_list, "(ii)i", NULL},
-        {"aster_player_get_info", (void *)n_player_get_info, "(ii)i", NULL},
-        {"aster_player_control", (void *)n_player_control, "(ii)i", NULL},
-        {"memcpy", (void *)n_memcpy, "(iii)i", NULL},
-        {"aster_app_exit", (void *)n_app_exit, "(i)", NULL},
-        {"aster_app_set_framerate", (void *)n_set_framerate, "(i)i", NULL},
-        {"aster_appmgr_count", (void *)n_appmgr_count, "()i", NULL},
-        {"aster_appmgr_list", (void *)n_appmgr_list, "(iii)i", NULL},
-        {"aster_appmgr_start", (void *)n_appmgr_start, "(ii)i", NULL},
-        {"aster_appmgr_install", (void *)n_appmgr_install, "(iiii)i", NULL},
-        {"aster_system_get_info", (void *)n_system_get_info, "(ii)i", NULL},
-        {"aster_appmgr_uninstall", (void *)n_appmgr_uninstall, "(ii)i", NULL},
-        {"aster_audio_get_info", (void *)n_audio_get_info, "(ii)i", NULL},
-        {"aster_audio_get_lyrics", (void *)n_audio_get_lyrics, "(ii)i", NULL},
-        {"aster_audio_get_state", (void *)n_audio_get_state, "(ii)i", NULL},
-        {"aster_audio_get_volume", (void *)n_audio_get_volume, "()i", NULL},
-        {"aster_audio_effect_load", (void *)n_audio_effect_load, "(ii)i", NULL},
-        {"aster_audio_effect_load_memory", (void *)n_audio_effect_load_memory, "(ii)i", NULL},
-        {"aster_audio_effect_play", (void *)n_audio_effect_play, "(i)i", NULL},
-        {"aster_audio_effect_play_ex", (void *)n_audio_effect_play_ex, "(iii)i", NULL},
-        {"aster_audio_effect_set_params", (void *)n_audio_effect_set_params, "(iii)i", NULL},
-        {"aster_audio_effect_stop", (void *)n_audio_effect_stop, "(ii)i", NULL},
-        {"aster_audio_effect_unload", (void *)n_audio_effect_unload, "(i)i", NULL},
-        {"aster_audio_pause", (void *)n_audio_pause, "()i", NULL},
-        {"aster_audio_capture_open", (void *)n_audio_capture_open, "(ii)i", NULL},
-        {"aster_audio_capture_read", (void *)n_audio_capture_read, "(iii)i", NULL},
-        {"aster_audio_capture_finish", (void *)n_audio_capture_finish, "(i)i", NULL},
-        {"aster_audio_capture_close", (void *)n_audio_capture_close, "(i)i", NULL},
-        {"aster_audio_record", (void *)n_audio_record, "(ii)i", NULL},
-        {"aster_audio_resume", (void *)n_audio_resume, "()i", NULL},
-        {"aster_audio_seek", (void *)n_audio_seek, "(i)i", NULL},
-        {"aster_audio_set_volume", (void *)n_audio_set_volume, "(i)i", NULL},
-        {"aster_audio_start_file", (void *)n_audio_start_file, "(ii)i", NULL},
-        {"aster_audio_stream_open", (void *)n_audio_stream_open, "(i)i", NULL},
-        {"aster_audio_stream_write", (void *)n_audio_stream_write, "(iii)i", NULL},
-        {"aster_audio_stream_finish", (void *)n_audio_stream_finish, "(i)i", NULL},
-        {"aster_audio_stream_status", (void *)n_audio_stream_status, "(iii)i", NULL},
-        {"aster_audio_stream_close", (void *)n_audio_stream_close, "(i)i", NULL},
-        {"aster_audio_stop", (void *)n_audio_stop, "()i", NULL},
-        {"aster_display_count", (void *)n_display_count, "()i", NULL},
-        {"aster_display_get_info", (void *)n_display_get_info, "(iii)i", NULL},
-        {"aster_fs_closedir", (void *)n_fs_closedir, "(i)i", NULL},
-        {"aster_fs_close", (void *)n_fs_close, "(i)i", NULL},
-        {"aster_fs_dir_next", (void *)n_fs_dir_next, "(iiii)i", NULL},
-        {"aster_fs_mkdir", (void *)n_fs_mkdir, "(ii)i", NULL},
-        {"aster_fs_open", (void *)n_fs_open, "(iiii)i", NULL},
-        {"aster_fs_opendir", (void *)n_fs_opendir, "(iii)i", NULL},
-        {"aster_fs_read", (void *)n_fs_read, "(iii)i", NULL},
-        {"aster_fs_seek", (void *)n_fs_seek, "(iii)i", NULL},
-        {"aster_fs_stat", (void *)n_fs_stat, "(iiii)i", NULL},
-        {"aster_fs_unlink", (void *)n_fs_unlink, "(ii)i", NULL},
-        {"aster_fs_write", (void *)n_fs_write, "(iii)i", NULL},
-        {"aster_img_probe", (void *)n_img_probe, "(iiii)i", NULL},
-        {"aster_img_render", (void *)n_img_render, "(iiii)i", NULL},
-        {"aster_input_get_info", (void *)n_input_get_info, "(ii)i", NULL},
-        {"aster_input_keys_state", (void *)n_input_keys_state, "(ii)i", NULL},
-        {"aster_imu_get_info", (void *)n_imu_get_info, "(ii)i", NULL},
-        {"aster_imu_read", (void *)n_imu_sample_read, "(ii)i", NULL},
-        {"aster_accel_read", (void *)n_accel_read, "(ii)i", NULL},
-        {"aster_gyro_read", (void *)n_gyro_read, "(ii)i", NULL},
-        {"aster_cam_info", (void *)n_cam_info, "(ii)i", NULL},
-        {"aster_cam_read", (void *)n_cam_read, "(ii)i", NULL},
-        {"aster_input_touch", (void *)n_input_touch, "(ii)i", NULL},
-        {"aster_kv_delete", (void *)n_kv_delete, "(ii)i", NULL},
-        {"aster_kv_get", (void *)n_kv_get, "(iiii)i", NULL},
-        {"aster_kv_set", (void *)n_kv_set, "(iiii)i", NULL},
-        {"aster_log", (void *)n_log, "(iii)", NULL},
-        {"aster_surface_acquire", (void *)n_surface_acquire, "(iii)i", NULL},
-        {"aster_surface_create", (void *)n_surface_create, "(iii)i", NULL},
-        {"aster_surface_destroy", (void *)n_surface_destroy, "(i)i", NULL},
-        {"aster_surface_flush", (void *)n_surface_flush, "(iiiiiii)i", NULL},
-        {"aster_surface_present", (void *)n_surface_present, "(i)i", NULL},
-        {"aster_gfx_exec", (void *)n_gfx_exec, "(iiiiiiiii)i", NULL},
-        {"aster_gfx_text_w", (void *)n_gfx_text_w, "(iii)i", NULL},
-        {"aster_gfx_fonts_pending", (void *)n_gfx_fonts_pending, "()i", NULL},
-        {"aster_gfx_bmp_load", (void *)n_gfx_bmp_load, "(iiiiiii)i", NULL},
-        {"aster_gfx_bmp_free", (void *)n_gfx_bmp_free, "(i)i", NULL},
-        {"aster_system_get_abi_version", (void *)n_system_get_abi, "()i", NULL},
-        {"aster_system_has_feature", (void *)n_system_has_feature, "(i)i", NULL},
-        {"aster_time_get", (void *)n_time_get, "(ii)i", NULL},
-        {"aster_time_now_ms", (void *)n_time_now_ms, "()i", NULL},
-        {"aster_timer_create", (void *)n_timer_create, "(iiii)i", NULL},
-        {"aster_timer_destroy", (void *)n_timer_destroy, "(i)i", NULL},
-        {"aster_wifi_connect", (void *)n_wifi_connect, "(iiii)i", NULL},
-        {"aster_wifi_disconnect", (void *)n_wifi_disconnect, "()i", NULL},
-        {"aster_wifi_forget", (void *)n_wifi_forget, "()i", NULL},
-        {"aster_wifi_get_saved_ssid", (void *)n_wifi_get_saved_ssid, "(ii)i", NULL},
-        {"aster_wifi_reconnect", (void *)n_wifi_reconnect, "()i", NULL},
-        {"aster_wifi_scan_results", (void *)n_wifi_scan_results, "(ii)i", NULL},
-        {"aster_net_info", (void *)n_net_info, "(ii)i", NULL},
-        {"aster_net_open", (void *)n_net_open, "(ii)i", NULL},
-        {"aster_net_io", (void *)n_net_io, "(iiii)i", NULL},
-        {"aster_net_status", (void *)n_net_status, "(iii)i", NULL},
-        {"aster_net_cancel", (void *)n_net_cancel, "(i)i", NULL},
-        {"aster_net_close", (void *)n_net_close, "(i)i", NULL},
-        {"aster_wifi_scan_start", (void *)n_wifi_scan_start, "()i", NULL},
-        {"aster_wifi_status", (void *)n_wifi_status, "(ii)i", NULL},
+    ASTER_DOMAIN_MAP(NATIVE_GATE)
+    {"memcpy", (void *)n_memcpy, "(iii)i", NULL},
 };
 
 NativeSymbol *aster_native_symbols(void)

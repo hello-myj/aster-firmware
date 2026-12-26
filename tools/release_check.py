@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fail-closed local/CI integration of pinned firmware, SDK and simulator."""
-import argparse, hashlib, json, os, re, subprocess, sys
+import argparse, hashlib, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,17 +50,32 @@ def require_no_skips(log, hint):
         raise ValueError(hint)
 
 
-def command(args, cwd, env, log):
+def prepare_reference(destination):
+    """Recompile the frozen source under the current SDK without altering the fixture."""
+    source = ROOT / 'tests/fixtures/compatibility/breakout-source'
+    shutil.copytree(source, destination)
+    manifest = destination / 'app.toml'
+    text = re.sub(r'(?m)^abi(?:_min)?\s*=.*\n', '', manifest.read_text(encoding='utf-8'))
+    manifest.write_text(text, encoding='utf-8')
+    return destination
+
+
+def command(args, cwd, env, log, rejection=None):
     with log.open('w') as f:
-        subprocess.run(
+        result = subprocess.run(
             [str(a) for a in args],
             cwd=cwd,
             env=env,
             stdout=f,
             stderr=subprocess.STDOUT,
-            check=True,
+            check=False,
             timeout=600,
         )
+    if rejection:
+        if result.returncode <= 0 or not re.search(rejection, log.read_text(errors='replace'), re.I):
+            raise ValueError(f'Expected an ABI rejection, see {log}')
+    else:
+        result.check_returncode()
 
 
 def main():
@@ -93,10 +108,10 @@ def main():
     def save():
         (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
 
-    def step(name, args, cwd=ROOT, environment=env):
+    def step(name, args, cwd=ROOT, environment=env, rejection=None):
         report['steps'].append({'name': name, 'status': 'running'})
         save()
-        command(args, cwd, environment, out / (name + '.log'))
+        command(args, cwd, environment, out / (name + '.log'), rejection)
         report['steps'][-1]['status'] = 'passed'
         save()
 
@@ -204,7 +219,7 @@ def main():
                 sdk / 'tools/build.py',
                 sdk / 'apps/game.2048',
                 sdk / 'apps/imucube',
-                ROOT / 'tests/fixtures/compatibility/breakout-source',
+                prepare_reference(out / 'breakout-source'),
                 sdk / 'apps/scene-settings',
                 sdk / 'apps/scene-sprites',
                 '--target',
@@ -247,7 +262,7 @@ def main():
             if digest(frozen / item['file']) != item['sha256']:
                 raise ValueError('Frozen old package changed: ' + item['file'])
             step(
-                'verify-old-' + Path(item['file']).stem,
+                'reject-old-sdk-' + Path(item['file']).stem,
                 [
                     sys.executable,
                     sdk / 'tools/aster.py',
@@ -257,6 +272,7 @@ def main():
                     'xtensa',
                 ],
                 sdk,
+                rejection=r'abi major|incompatible application/device ABI',
             )
         test_env = dict(
             env,
@@ -266,7 +282,7 @@ def main():
         )
         step(
             'simulator-tests',
-            [a.node, '--test', *sorted((sim / 'test').glob('*.test.js'))],
+            [a.node, '--test', '--test-reporter=tap', *sorted((sim / 'test').glob('*.test.js'))],
             sim,
             test_env,
         )
@@ -278,12 +294,13 @@ def main():
             'skipped': 0,
             'passed': int(re.search(r'^# pass (\d+)$', summary, re.M)[1]),
         }
-        # Old SDK WASM payloads are executed; simulator cannot validate their Xtensa AOT.
+        # An unsupported package must fail before any guest code is executed.
         for item in inventory['packages']:
             step(
-                'run-old-' + Path(item['file']).stem,
+                'reject-old-sim-' + Path(item['file']).stem,
                 [a.node, sim / 'src/cli.js', frozen / item['file'], '--headless', '--frames', '5'],
                 sim,
+                rejection=r'unsupported ABI|invalid ABI',
             )
         report['packages'] = {
             str(path.relative_to(out)): digest(path)

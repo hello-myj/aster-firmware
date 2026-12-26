@@ -4,6 +4,7 @@
  * and copied host/payload bytes; never ctx, env or guest pointers.
  */
 #if IS_ENABLED(CONFIG_ASTER_NET)
+#include <aster/net.h>
 #include "aster_net.h"
 #include "aster_net_event.h"
 #if defined(CONFIG_ASTER_MQTT)
@@ -120,24 +121,23 @@ static bool network_host(wasm_exec_env_t env, uint32_t off, uint32_t len, char *
     return true;
 }
 
-static int32_t n_network_get_info(wasm_exec_env_t env, uint32_t off, uint32_t size)
+static int32_t n_net_info(wasm_exec_env_t env, uint32_t off, uint32_t size)
 {
     uint64_t owner;
     int32_t rc = network_gate(env, &owner);
     if (rc)
         return rc;
-    (void)owner;
-    if (size < sizeof(aster_network_info_t))
+    if (size < sizeof(aster_net_info_t))
         return ASTER_EINVAL;
-    uint8_t *p = network_buf(env, off, sizeof(aster_network_info_t));
+    uint8_t *p = network_buf(env, off, sizeof(aster_net_info_t));
     if (!p)
         return ASTER_EINVAL;
     struct aster_net_interface_info fields;
     rc = aster_net_interface_info(&fields);
     if (rc)
         return network_error(rc);
-    aster_network_info_t out = {.size = sizeof(out),
-                                .version = 1,
+    aster_net_info_t out = {.size = sizeof(out),
+                                .version = ASTER_NET_ABI_VERSION,
                                 .flags = fields.flags,
                                 .max_connections = ASTER_NET_SLOTS,
                                 .tcp_buffer_bytes = ASTER_NET_TCP_BUFFER,
@@ -149,123 +149,46 @@ static int32_t n_network_get_info(wasm_exec_env_t env, uint32_t off, uint32_t si
     return ASTER_OK;
 }
 
-static int32_t n_network_open(wasm_exec_env_t env, uint32_t kind, uint32_t off, uint32_t len,
-                              uint32_t port, uint32_t timeout)
+static int32_t net_socket_open(wasm_exec_env_t env, uint64_t owner, const aster_net_open_hdr_t *hdr)
 {
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
-    char host[ASTER_NETWORK_HOST_MAX + 1];
-    if (kind == ASTER_NETWORK_UDP) {
-        if (off || len || port || timeout)
+    if (hdr->flags)
+        return ASTER_EINVAL;
+    if (hdr->proto == ASTER_NET_PROTO_UDP) {
+        if (hdr->target.offset || hdr->target.length || hdr->port || hdr->timeout_ms)
             return ASTER_EINVAL;
         return network_error(aster_net_open(owner, ASTER_NET_UDP, NULL, 0, 5000));
     }
-    if (kind != ASTER_NETWORK_TCP || !port || port > 65535 || !timeout || timeout > 30000 ||
-        !network_host(env, off, len, host))
+    char host[ASTER_NETWORK_HOST_MAX + 1];
+    if (!hdr->port || hdr->port > 65535 || !hdr->timeout_ms || hdr->timeout_ms > 30000 ||
+        !network_host(env, hdr->target.offset, hdr->target.length, host))
         return ASTER_EINVAL;
-    return network_error(aster_net_open(owner, ASTER_NET_TCP, host, port, timeout));
+    return network_error(aster_net_open(owner, ASTER_NET_TCP, host, hdr->port, hdr->timeout_ms));
 }
 
-static int32_t n_network_send(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_t len,
-                              uint32_t host_off, uint32_t host_len, uint32_t port)
+static int32_t net_socket_send(wasm_exec_env_t env, uint64_t owner, uint32_t h,
+                               const aster_net_io_t *io)
 {
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
+    uint32_t len = io->data.length;
     if (len > ASTER_NETWORK_IO_MAX)
         return ASTER_EMSGSIZE;
-    uint8_t *data = len ? network_buf(env, off, len) : NULL;
+    uint8_t *data = len ? network_buf(env, io->data.offset, len) : NULL;
     if (len && !data)
         return ASTER_EINVAL;
     struct aster_net_snapshot s;
-    rc = aster_net_snapshot(owner, h, &s);
+    int rc = aster_net_snapshot(owner, h, &s);
     if (rc)
         return network_error(rc);
     char host[ASTER_NETWORK_HOST_MAX + 1];
     if (s.kind == ASTER_NET_UDP) {
         if (len > ASTER_NETWORK_UDP_MAX)
             return ASTER_EMSGSIZE;
-        if (!port || port > 65535 || !network_host(env, host_off, host_len, host))
+        if (!io->port || io->port > 65535 ||
+            !network_host(env, io->name.offset, io->name.length, host))
             return ASTER_EINVAL;
-    } else if (host_off || host_len || port)
+    } else if (io->name.offset || io->name.length || io->port)
         return ASTER_EINVAL;
     return network_error(
-        aster_net_send(owner, h, data, len, s.kind == ASTER_NET_UDP ? host : NULL, port));
-}
-
-static int32_t n_network_recv(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_t cap,
-                              uint32_t packet_off, uint32_t size)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
-    if (size < sizeof(aster_network_packet_t) || cap > ASTER_NETWORK_IO_MAX)
-        return ASTER_EINVAL;
-    uint8_t *packet = network_buf(env, packet_off, sizeof(aster_network_packet_t));
-    uint8_t *data = cap ? network_buf(env, off, cap) : NULL;
-    if (!packet || (cap && !data) ||
-        (cap && (uint64_t)off < (uint64_t)packet_off + sizeof(aster_network_packet_t) &&
-         (uint64_t)packet_off < (uint64_t)off + cap))
-        return ASTER_EINVAL;
-    size_t required = 0;
-    uint32_t ip = 0;
-    uint16_t port = 0;
-    rc = aster_net_recv(owner, h, data, cap, &required, &ip, &port);
-    aster_network_packet_t out = {
-        .size = sizeof(out), .version = 1, .length = required, .port = port};
-    if (rc >= 0 && port)
-        zsock_inet_ntop(AF_INET, &ip, out.ipv4, sizeof(out.ipv4));
-    memcpy(packet, &out, sizeof(out));
-    return network_error(rc);
-}
-
-static int32_t n_network_status(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_t size)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
-    if (size < sizeof(aster_network_status_t))
-        return ASTER_EINVAL;
-    uint8_t *p = network_buf(env, off, sizeof(aster_network_status_t));
-    if (!p)
-        return ASTER_EINVAL;
-    struct aster_net_snapshot s;
-    rc = aster_net_snapshot(owner, h, &s);
-    if (rc)
-        return network_error(rc);
-    aster_network_status_t out = {.size = sizeof(out),
-                                  .version = 1,
-                                  .kind = s.kind,
-                                  .state = s.state,
-                                  .phase = s.phase,
-                                  .error = network_error(s.error),
-                                  .tx_queued = s.tx_queued,
-                                  .rx_queued = s.rx_queued,
-                                  .dropped = s.dropped,
-                                  .local_port = s.local_port,
-                                  .tx_bytes = s.tx_bytes,
-                                  .rx_bytes = s.rx_bytes};
-    memcpy(p, &out, sizeof(out));
-    return ASTER_OK;
-}
-
-static int32_t n_network_cancel(wasm_exec_env_t env, uint32_t h)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    return rc ? rc : network_error(aster_net_cancel(owner, h));
-}
-
-static int32_t n_network_close(wasm_exec_env_t env, uint32_t h)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    return rc ? rc : network_error(aster_net_close(owner, h));
+        aster_net_send(owner, h, data, len, s.kind == ASTER_NET_UDP ? host : NULL, io->port));
 }
 
 #define NET_PUB_SLOTS 16
@@ -278,7 +201,7 @@ struct net_pub {
 static struct net_pub net_pubs[NET_PUB_SLOTS];
 static uint32_t net_pub_gen = 1;
 
-void aster_net_pub_drop(uint64_t owner)
+static void net_pub_drop(uint64_t owner)
 {
     for (int i = 0; i < NET_PUB_SLOTS; ++i)
         if (net_pubs[i].used && net_pubs[i].owner == owner)
@@ -296,8 +219,6 @@ static int net_pub_count(uint64_t owner)
 
 static int32_t net_pub_add(uint64_t owner, uint32_t proto, int32_t internal)
 {
-    if (internal <= 0)
-        return internal;
     if (net_pub_count(owner) >= 4)
         return ASTER_ENOSPC;
     for (int i = 0; i < NET_PUB_SLOTS; ++i)
@@ -315,24 +236,22 @@ static int32_t net_pub_add(uint64_t owner, uint32_t proto, int32_t internal)
     return ASTER_ENOSPC;
 }
 
-static int net_pub_get(uint64_t owner, uint32_t handle, uint32_t *proto, uint32_t *internal)
+/* Every operation on a published handle checks the current permission and
+ * session before accessing guest memory or touching a protocol service. */
+static int32_t net_resolve(wasm_exec_env_t env, uint32_t handle, struct net_pub **out)
 {
-    for (int i = 0; i < NET_PUB_SLOTS; ++i)
-        if (net_pubs[i].used && net_pubs[i].handle == handle) {
-            if (net_pubs[i].owner != owner)
-                return 0;
-            *proto = net_pubs[i].proto;
-            *internal = net_pubs[i].internal;
-            return 1;
+    uint64_t owner;
+    int32_t rc = network_gate(env, &owner);
+    if (rc)
+        return rc;
+    for (int i = 0; i < NET_PUB_SLOTS; ++i) {
+        struct net_pub *p = &net_pubs[i];
+        if (p->used && p->handle == handle && p->owner == owner) {
+            *out = p;
+            return ASTER_OK;
         }
-    return 0;
-}
-
-static void net_pub_del(uint32_t handle)
-{
-    for (int i = 0; i < NET_PUB_SLOTS; ++i)
-        if (net_pubs[i].used && net_pubs[i].handle == handle)
-            net_pubs[i].used = 0;
+    }
+    return ASTER_EBADF;
 }
 
 uint32_t aster_net_public_handle(uint64_t owner, uint32_t kind, uint32_t internal)
@@ -348,10 +267,7 @@ void aster_native_release_network(aster_app_ctx_t *ctx)
 {
     if (!ctx || !ctx->network_owner)
         return;
-    (void)net_pub_add;
-    (void)net_pub_get;
-    (void)net_pub_del;
-    aster_net_pub_drop(ctx->network_owner);
+    net_pub_drop(ctx->network_owner);
     /* Wait only for the bounded service critical section, never DNS/socket
      * progress. Accept owner-close before retiring the session. Numeric IDs
      * remain unique while old DNS callbacks finish worker-owned cleanup. */
@@ -374,30 +290,9 @@ void aster_native_release_network(aster_app_ctx_t *ctx)
     ctx->network_owner = 0;
 }
 #else
-#define NET_STUB(name, args) \
-    static int32_t name args \
-    { \
-        return ASTER_ENOTSUP; \
-    }
-NET_STUB(n_network_get_info, (wasm_exec_env_t env, uint32_t o, uint32_t n))
-NET_STUB(n_network_open,
-         (wasm_exec_env_t env, uint32_t k, uint32_t o, uint32_t n, uint32_t p, uint32_t t))
-NET_STUB(n_network_send, (wasm_exec_env_t env, uint32_t h, uint32_t o, uint32_t n, uint32_t a,
-                          uint32_t b, uint32_t p))
-NET_STUB(n_network_recv,
-         (wasm_exec_env_t env, uint32_t h, uint32_t o, uint32_t n, uint32_t p, uint32_t s))
-NET_STUB(n_network_status, (wasm_exec_env_t env, uint32_t h, uint32_t o, uint32_t n))
-NET_STUB(n_network_cancel, (wasm_exec_env_t env, uint32_t h))
-NET_STUB(n_network_close, (wasm_exec_env_t env, uint32_t h))
-
 void aster_native_release_network(aster_app_ctx_t *ctx)
 {
     (void)ctx;
-}
-
-void aster_net_pub_drop(uint64_t owner)
-{
-    (void)owner;
 }
 
 uint32_t aster_net_public_handle(uint64_t o, uint32_t k, uint32_t i)
@@ -407,6 +302,4 @@ uint32_t aster_net_public_handle(uint64_t o, uint32_t k, uint32_t i)
     (void)i;
     return 0;
 }
-
-#undef NET_STUB
 #endif

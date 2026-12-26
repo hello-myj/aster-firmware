@@ -122,7 +122,7 @@ static inline int32_t aster_frame_start(aster_frame_state_t *f, uint32_t surface
                                         void (*release)(void *))
 {
     return aster_frame_start_bounded(f, surface, w, h, canvas, source, pitch, now, allocate,
-                                     release, ASTER_GFX_FRAME_MAX_PIXELS);
+                                     release, ASTER_GFX_FRAME_DEFAULT_PIXELS);
 }
 
 static inline int32_t aster_frame_set_clip(aster_frame_state_t *f, uint32_t surface,

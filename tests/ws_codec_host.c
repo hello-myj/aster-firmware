@@ -7,6 +7,17 @@
 
 int main(void)
 {
+    static const uint8_t fields[] = "Authorization: Bearer test\r\nclient-id: local\r\n"
+                                    "Device-Id: demo\r\nProtocol-Version: 1\r\n";
+    assert(aster_ws_headers_valid(fields, sizeof(fields) - 1));
+    const char *invalid[] = {"", "Host: test\r\n", "Client-Id: a\n", "Client-Id: a\r\n\r\n",
+        "Authorization: a\r\nauthorization: b\r\n", "Protocol-Version: \r\n",
+        "Client-Id: a\r\n b\r\n", "Client-Id: a\r\nConnection: keep-alive\r\n",
+        "Sec-WebSocket-Key: x\r\n", "client-id: a\x7f\r\n", "Device-Id: x\t\r\n"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++)
+        assert(!aster_ws_headers_valid((const uint8_t *)invalid[i], strlen(invalid[i])));
+    assert(!aster_ws_headers_valid(fields, sizeof(fields))); /* embedded NUL */
+    assert(!aster_ws_headers_valid(fields, ASTER_WS_EXTRA_MAX + 1));
     char key[25], accept[29];
     aster_ws_key((const uint8_t *)"the sample nonce", key, accept);
     assert(!strcmp(key, "dGhlIHNhbXBsZSBub25jZQ=="));

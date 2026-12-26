@@ -23,8 +23,7 @@ typedef struct {
 	char            version[24];
 	int             code_slot; /* -1 legacy; 0/1 immutable code generation */
 	char            entry[48];   /* "app.wasm" or "app.aot" */
-	uint32_t        abi_major;
-	char            abi_min[8];
+	bool            abi_compatible;
 	uint32_t        mem_initial;
 	uint32_t        mem_max;
 	uint32_t        mem_stack;

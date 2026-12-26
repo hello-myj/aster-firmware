@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT. ABI 3.10: bounded compressed audio input. */
 #ifndef ASTER_AUDIO_STREAM_H
 #define ASTER_AUDIO_STREAM_H
-#include "types.h"
+#include "services.h"
 #define ASTER_AUDIO_STREAM_MP3 1u
 #define ASTER_AUDIO_STREAM_BUFFERING 1u
 #define ASTER_AUDIO_STREAM_PLAYING 2u
@@ -24,20 +24,20 @@ typedef struct {
  * 32 KiB input ring + 16 KiB decoder window in PSRAM, not a whole-song copy.
  * Starts output after ~24 KiB or EOF; resumes buffering on starvation.
  */
-ASTER_I("aster_audio_stream_open") int32_t aster_audio_stream_open(uint32_t codec);
+ASTER_API(5, 25, 1, int32_t, aster_audio_stream_open, (uint32_t codec), (codec));
 /* Returns accepted bytes (may be partial), EAGAIN when full/busy, EPIPE after
  * finish, EBADF for foreign/closed handles. len 1..2048, copied before return.
  * Keep any unaccepted suffix. Never advance HTTP input by unaccepted bytes. */
-ASTER_I("aster_audio_stream_write") int32_t aster_audio_stream_write(
-    uint32_t handle, const void *data, uint32_t len);
+ASTER_API(5, 26, 3, int32_t, aster_audio_stream_write,
+	  (uint32_t handle, const void *data, uint32_t len), (handle, data, len));
 /* Signals successful source EOF, then drains decoder; idempotent. Transport
  * failure should close, not finish. Finish alone does not prove playback DONE. */
-ASTER_I("aster_audio_stream_finish") int32_t aster_audio_stream_finish(uint32_t handle);
-ASTER_I("aster_audio_stream_status") int32_t aster_audio_stream_status(
-    uint32_t handle, aster_audio_stream_status_t *status, uint32_t size);
+ASTER_API(5, 27, 1, int32_t, aster_audio_stream_finish, (uint32_t handle), (handle));
+ASTER_API(5, 28, 3, int32_t, aster_audio_stream_status,
+	  (uint32_t handle, aster_audio_stream_status_t *status, uint32_t size), (handle, status, size));
 /* Nonblocking close invalidates immediately, asynchronously discards buffers;
  * quota can remain briefly busy. APP exit/trap/init failure also closes.
  * Terminal status retains quota until close. Existing audio_pause/resume apply
  * to the stream, audio_stop cancels it. Seek is unsupported. */
-ASTER_I("aster_audio_stream_close") int32_t aster_audio_stream_close(uint32_t handle);
+ASTER_API(5, 29, 1, int32_t, aster_audio_stream_close, (uint32_t handle), (handle));
 #endif

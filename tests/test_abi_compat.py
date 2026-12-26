@@ -46,3 +46,18 @@ class Compatibility(unittest.TestCase):
         n = copy.deepcopy(self.old)
         n['values']['constant:ASTER_FEATURE_FUTURE'] = 31
         self.assertEqual(compare(self.old, n)['changes'][0]['category'], 'optional-addition')
+
+    def test_operation_identity_and_permissions_cannot_drift(self):
+        for group, name in [('operations', 'aster_net_open'), ('domains', 'aster_sys_call'),
+                            ('prototypes', 'aster_pcm_write'), ('permissions', 'mic')]:
+            with self.subTest(group=group):
+                n = copy.deepcopy(self.old)
+                del n[group][name]
+                self.assertFalse(compare(self.old, n)['compatible'])
+
+    def test_extra_optional_service_preserves_existing_imports(self):
+        n = copy.deepcopy(self.old)
+        n['domains']['aster_hw_call'].append(100)
+        n['operations']['aster_future_read'] = {'route': 0x640101, 'argc': 2}
+        n['prototypes']['aster_future_read'] = 'int32_t (void *, uint32_t)'
+        self.assertTrue(compare(self.old, n)['compatible'])

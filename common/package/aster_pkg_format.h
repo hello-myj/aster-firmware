@@ -26,6 +26,9 @@
 #define ASTER_INSTALL_MARKER ".installing"
 /* Optional launcher introduction, at most 127 UTF-8 bytes plus NUL. */
 #define ASTER_APP_DESCRIPTION_MAX 128
+/* 255.255.255, plus one byte to detect a truncated field and a terminator. */
+#define ASTER_ABI_TEXT_SIZE 13
+#define ASTER_MAX_PERMISSIONS 10
 
 #define ASTER_PKG_FLAG_SIGNED  1u
 /* bit1 reserved: was ASTER_PKG_FLAG_HAS_UI (UIB1 ui.bin), dropped in ABI 3.0 */
@@ -60,8 +63,8 @@ typedef struct {
 	char     name[40];
 	char     description[ASTER_APP_DESCRIPTION_MAX];
 	char     version[24];
-	char     abi_min[8];
-	char     abi_target[8];
+	char     abi_min[ASTER_ABI_TEXT_SIZE];
+	char     abi_target[ASTER_ABI_TEXT_SIZE];
 	uint32_t mem_initial;
 	uint32_t mem_max;
 	uint32_t mem_stack;
@@ -72,7 +75,7 @@ typedef struct {
 	uint32_t requires_n;
 	char     optional[8][24];
 	uint32_t optional_n;
-	char     permissions[8][24];
+	char     permissions[ASTER_MAX_PERMISSIONS][24];
 	uint32_t permissions_n;
 	char     category[16]; /* game / tool / system / empty */
 	int8_t   orientation;  /* ASTER_ORIENT_x, or ASTER_ORIENT_ANY */
@@ -106,9 +109,11 @@ const char *aster_pkg_orientation_name(int8_t o);
 
 /* Overflow-safe section bounds, also used by resource extraction. */
 bool aster_pkg_in_bounds(uint32_t offset, size_t length, size_t total, size_t base);
+bool aster_pkg_abi_allowed(uint32_t device, const char *minimum, const char *target);
 
 /* Boot-time registry stores only the required bits. Availability is queried at launch. */
 int aster_pkg_read_requires(const char *json, char names[8][24]);
+int aster_pkg_read_permissions(const char *json, char names[ASTER_MAX_PERMISSIONS][24]);
 int aster_pkg_read_boards(const char *json, char boards[8][40]);
 bool aster_pkg_board_allowed(char boards[][40], int count, const char *board_id);
 uint64_t aster_pkg_required_mask(char names[][24], int count);

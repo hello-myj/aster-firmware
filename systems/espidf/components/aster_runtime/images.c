@@ -79,11 +79,13 @@ static int32_t render(wasm_exec_env_t env, uint32_t path, uint32_t length, uint3
     return r;
 }
 
-static NativeSymbol symbols[] = {{"aster_img_probe", (void *)probe, "(iiii)i", NULL},
-                                 {"aster_img_render", (void *)render, "(iiii)i", NULL}};
+#include "services.h"
 
-NativeSymbol *aster_idf_image_symbols(uint32_t *count)
+int32_t aster_idf_svc_images(SVC_PARAMS)
 {
-    *count = 2;
-    return symbols;
+    switch (route) {
+    SVC_CASE(4, aster_img_probe, probe);
+    SVC_CASE(4, aster_img_render, render);
+    default: return ASTER_ENOTSUP;
+    }
 }

@@ -109,6 +109,47 @@ int aster_ws_url_parse(const char *text, struct aster_http_url *out)
     return aster_http_url_parse(temporary, out);
 }
 
+/* Application metadata cannot change routing, framing, extensions or
+ * protocols negotiated by the transport. Validate the copied byte count,
+ * including the final CRLF. Reject folded, repeated and empty fields. */
+bool aster_ws_headers_valid(const uint8_t *data, size_t length)
+{
+    static const char *const fields[] = {
+        "Authorization", "Device-Id", "Client-Id", "Protocol-Version"
+    };
+    if (!data || !length || length > ASTER_WS_EXTRA_MAX)
+        return false;
+    unsigned seen = 0;
+    for (size_t i = 0; i < length;) {
+        size_t begin = i;
+        while (i < length && data[i] != ':')
+            i++;
+        if (i == length)
+            return false;
+        unsigned bit = 0;
+        for (unsigned f = 0; f < sizeof(fields) / sizeof(fields[0]); ++f) {
+            if (strlen(fields[f]) == i - begin &&
+                !strncasecmp((const char *)data + begin, fields[f], i - begin)) {
+                bit = 1u << f;
+                break;
+            }
+        }
+        if (!bit || (seen & bit))
+            return false;
+        seen |= bit;
+        i++;
+        while (i < length && data[i] == ' ')
+            i++;
+        begin = i;
+        while (i < length && data[i] >= 0x20 && data[i] <= 0x7e)
+            i++;
+        if (begin == i || length - i < 2 || data[i] != '\r' || data[i + 1] != '\n')
+            return false;
+        i += 2;
+    }
+    return true;
+}
+
 int aster_ws_request(const struct aster_http_url *u, const char key[25], char *out, size_t cap)
 {
     if (!u || !key || !out || strlen(key) != 24)

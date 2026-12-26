@@ -2,7 +2,8 @@
 #pragma once
 #include "wasm_export.h"
 
-NativeSymbol *aster_bench_rows_symbols(uint32_t *count);
+int32_t aster_bench_dispatch(wasm_exec_env_t env, uint32_t route, uint32_t a, uint32_t b,
+                             uint32_t c, uint32_t d, uint32_t e);
 void aster_bench_rows_set_owner(wasm_exec_env_t owner);
 void aster_bench_rows_cleanup(void);
 bool aster_bench_rows_allows(wasm_exec_env_t env);

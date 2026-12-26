@@ -26,6 +26,9 @@ int main(void){fresh_root();assert(!aster_pkg_install_bundle_progress("test.ast"
         progress = (ROOT / 'systems/zephyr/services/aster_pkg.h').read_text()
         progress = progress[progress.index('typedef enum'):progress.index('#ifdef CONFIG_ASTER_PKG_FAULT_INJECTION')]
         manifest = header[header.index('typedef struct {'):header.index('} aster_manifest_t;') + len('} aster_manifest_t;')]
+        limits = [line for line in header.splitlines() if line.startswith(
+                  ('#define ASTER_ABI_TEXT_SIZE ', '#define ASTER_MAX_PERMISSIONS '))]
+        manifest = '\n'.join(limits + [manifest])
         bounds = decode[decode.index('bool aster_pkg_in_bounds('):decode.index('int aster_pkg_decode(')]
         installer = pkg[pkg.index('static int json_string_field('):]
         reader = manager[manager.index('static int read_manifest_at('):manager.index('/* Record fields')]

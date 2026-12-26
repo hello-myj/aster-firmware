@@ -24,6 +24,9 @@ typedef struct {const char *id;bool has_aot;uint32_t mem_initial;} aster_app_rec
 typedef struct {bool wasm_binary_freeable;} LoadArgs;
 typedef struct {uint8_t *img;size_t img_size;void *module;} aster_app_ctx_t;
 static uint8_t image[8];
+enum { ASTER_EABI = -13 };
+static bool admissible = true;
+static bool aster_guest_admit(void *module) {assert(module==image);return admissible;}
 static int disk_error,module_error,loads,frees,kind=Wasm_Module_AoT,unlinks;
 static int aster_storage_app_code_dir(char *dir,size_t n,const char *id) {snprintf(dir,n,"/apps/%s",id);return 0;}
 static int load_image(const char *path,uint8_t **out,size_t *size,uint32_t initial) {
@@ -56,6 +59,8 @@ int main(void) {
  assert(loads==3 && unlinks==0); /* no WASM retry and installed image survives */
  module_error=0;assert(ctx_load(&ctx,&rec)==0 && ctx.module==image);
  assert(loads==4 && unlinks==0);
+ admissible=false;
+ assert(ctx_load(&ctx,&rec)==ASTER_EABI && loads==5 && !unlinks);
  return 0;
 }
 ''')

@@ -38,6 +38,8 @@ int aster_idf_board_backlight(bool on, uint8_t level);
 void aster_idf_request_stop(void);
 int aster_idf_request_pause(bool pause);
 int aster_idf_run_installed(const char *path, const char *id, uint32_t permissions);
+/* Trusted serial console only. No guest entry point. */
+int aster_idf_permissions_command(int argc, char **argv);
 
 void aster_idf_clear_stop(void);
 

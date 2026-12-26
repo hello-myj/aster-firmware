@@ -34,6 +34,11 @@ static int test_files(void)
     aster_handle_t f, d;
     char bytes[32] = {0};
     uint32_t directory;
+    const char cache[] = "/cache/probe/first";
+    CHECK(aster_fs_open(cache, sizeof(cache)-1, ASTER_FS_O_RDONLY, &f) == ASTER_ENOENT, 40);
+    CHECK(aster_fs_open(cache, sizeof(cache)-1, ASTER_FS_O_RDWR | ASTER_FS_O_CREAT, &f) == 0, 41);
+    CHECK(aster_fs_close(f) == 0 && aster_fs_unlink(cache, sizeof(cache)-1) == 0, 42);
+    CHECK(aster_fs_open("/cachex/bad", 11, ASTER_FS_O_RDWR | ASTER_FS_O_CREAT, &f) == ASTER_EINVAL, 43);
     CHECK(aster_fs_open("/data/value", 11, ASTER_FS_O_RDWR | ASTER_FS_O_CREAT | ASTER_FS_O_TRUNC,
                         &f) == 0,
           10);

@@ -23,6 +23,17 @@ int aster_transfer_package_path(const char *remote, char *out, size_t capacity)
     return length < 0 || (size_t)length >= capacity ? -ENAMETOOLONG : 0;
 }
 
+int aster_transfer_staged_path(const char *remote, char *out, size_t capacity)
+{
+    static const char prefix[] = "/SD:/aster/install/";
+    if (strncmp(remote, prefix, sizeof(prefix) - 1))
+        return -EPERM;
+    const char *name = remote + sizeof(prefix) - 1;
+    if (strspn(name, "0123456789abcdef") != 24 || strcmp(name + 24, ".ast"))
+        return -EPERM;
+    return aster_transfer_package_path(remote, out, capacity);
+}
+
 uint32_t aster_transfer_crc32(uint32_t crc, const uint8_t *data, size_t size)
 {
     crc = ~crc;
@@ -70,6 +81,35 @@ static int finish(FILE *file)
     if (fclose(file))
         result = -1;
     return result;
+}
+
+static int verify_package(const char *path, uint32_t length, uint32_t crc, uint8_t buffer[512])
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return -errno;
+    uint32_t actual = 0, total = 0;
+    size_t count;
+    while (total <= length && (count = fread(buffer, 1, 512, file)) != 0) {
+        actual = aster_transfer_crc32(actual, buffer, count);
+        total += (uint32_t)count;
+    }
+    int bad_read = ferror(file);
+    fclose(file);
+    if (bad_read)
+        return -EIO;
+    return total == length && actual == crc ? 0 : -EBADMSG;
+}
+
+int aster_transfer_discard(const char *path, uint32_t length, uint32_t crc)
+{
+    if (!length || length > 32u * 1024u * 1024u)
+        return -EINVAL;
+    uint8_t buffer[512];
+    int status = verify_package(path, length, crc, buffer);
+    if (status)
+        return status;
+    return unlink(path) == 0 ? 0 : -errno;
 }
 
 int aster_transfer_receive(const char *path, uint32_t length, uint32_t crc, uint32_t offset,
@@ -121,22 +161,12 @@ int aster_transfer_receive(const char *path, uint32_t length, uint32_t crc, uint
     }
     if (finish(file))
         return token(io, "RESUME", part_size(temporary));
-    file = fopen(temporary, "rb");
     if (io->progress)
         io->progress(io->context, 1, position, length, 0);
-    if (!file)
+    int status = verify_package(temporary, length, crc, buffer);
+    if (status && status != -EBADMSG)
         return token(io, "RESUME", position);
-    uint32_t actual = 0, total = 0;
-    size_t count;
-    while ((count = fread(buffer, 1, sizeof(buffer), file)) != 0) {
-        actual = aster_transfer_crc32(actual, buffer, count);
-        total += (uint32_t)count;
-    }
-    int bad_read = ferror(file);
-    fclose(file);
-    if (bad_read)
-        return token(io, "RESUME", position);
-    if (total != length || actual != crc) {
+    if (status) {
         if (io->progress)
             io->progress(io->context, 3, position, length, -EBADMSG);
         unlink(temporary);

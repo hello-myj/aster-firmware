@@ -2,7 +2,7 @@
 #ifndef ASTER_DISPLAY_H
 #define ASTER_DISPLAY_H
 
-#include "types.h"
+#include "services.h"
 
 /* Orientation */
 #define ASTER_ORIENT_PORTRAIT  0u
@@ -36,8 +36,8 @@ typedef struct {
 	uint32_t app_height;
 } aster_display_info_t;
 
-ASTER_I("aster_display_count") int32_t aster_display_count(void);
-ASTER_I("aster_display_get_info") int32_t aster_display_get_info(uint32_t index,
-							   aster_display_info_t *info, uint32_t info_size);
+ASTER_API(9, 12, 0, int32_t, aster_display_count, (void), ());
+ASTER_API(9, 6, 3, int32_t, aster_display_get_info,
+	  (uint32_t index, aster_display_info_t *info, uint32_t info_size), (index, info, info_size));
 
 #endif /* ASTER_DISPLAY_H */

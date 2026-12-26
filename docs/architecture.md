@@ -6,19 +6,19 @@
 
 固件拥有设备功能、系统资源和运行时。SDK 拥有 APP API 副本、应用库、工具链与部署工具。固件的 `tools/export_contract.py` 输出 ZIP，SDK 的 `tools/import_contract.py` 显式校验导入；正常编译只读取各自仓库内容。
 
-接口使用 `aster_*` 和固定宽度 ABI 类型。命名空间、产品身份和固定宽度标识都已改为 Aster：ASTP 包、ASTI 图标、ASTR 资源块、ASTERFS 文件传输协议。旧 MJX 拼写一律不再接受（改名前的包和固件互相拒绝），旧 APP 需重新编译。当前 ABI 为 4.7.0。网络传输只有 `aster_net_info`、`aster_net_open`、`aster_net_io`、`aster_net_status`、`aster_net_cancel`、`aster_net_close` 六个导入；3.x 包会被拒绝。
+当前 ABI 为 5.0.0。应用通过六个[功能域入口](service-abi.zh-CN.md)调用服务，SDK 和固件从公共声明取得操作号、参数个数与版本。SDK 使用类型化 C 函数，应用只导入实际用到的域。首次切换需重编应用和商城。安装器与启动器都会拒绝不匹配的 ABI。
 
 ## 公共核心与系统后端
 
 `common/` 是 IDF 与 Zephyr 共用的内部核心，当前包含包/清单解析、HTTP/MQTT/WebSocket 编解码和字节序工具。公共代码仅依赖标准 C、ABI 契约及显式传入的端口回调，不包含 Zephyr、FreeRTOS 或 ESP-IDF 头文件。两个构建系统读取 `common/sources.cmake`，不复制公共实现。
 
-包解析的 `aster_pkg_policy_t` 由后端提供目标架构、ABI、分配器和日志回调。因此相同解析器既可检查 P4 的 RISC-V 包，也可检查 lckfb 的 Xtensa 包。APP ABI 和安装布局保持不变。
+包解析的 `aster_pkg_policy_t` 由后端提供目标架构、ABI、分配器和日志回调。因此相同解析器既可检查 P4 的 RISC-V 包，也可检查 lckfb 的 Xtensa 包。两端共用安装布局。
 
 公共文件系统、时钟、同步、设备和网络接口位于 `common/port/`。首次开机和配网界面由 `systems/shared/setup/` 复用。部分安装事务、注册表和 UI 源码仍位于 `systems/zephyr/`，ESP-IDF 通过适配层使用这些实现。[公共模块](../common/README.md)
 
 ## 内部动态内存与运行时
 
-两款 ESP32-S3 板的内核堆为 96 KiB，位于 SRAM 尾部；其余区域交给 libc `malloc`。`aster sys mem` 分别报告内核堆和 libc 堆。WAMR、APP 线性内存和 LVGL 主池使用 PSRAM。网络传输使用六个导入：`aster_net_info`、`aster_net_open`、`aster_net_io`、`aster_net_status`、`aster_net_cancel`、`aster_net_close`。
+两款 ESP32-S3 板的内核堆为 96 KiB，位于 SRAM 尾部；其余区域交给 libc `malloc`。`aster sys mem` 分别报告内核堆和 libc 堆。WAMR、APP 线性内存和 LVGL 主池使用 PSRAM。
 
 ## 硬件型号与工作模式
 

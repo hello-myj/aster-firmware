@@ -54,6 +54,7 @@ typedef struct aster_app_ctx {
 	void    *module;      /* wasm_module_t  */
 	void    *module_inst; /* wasm_module_inst_t */
 	void    *exec_env;    /* wasm_exec_env_t */
+	uint32_t event_offset; /* One slot per instance, resolved after each possible memory.grow. */
 	uint8_t *img;         /* loaded wasm/aot bytes (PSRAM) */
 	size_t   img_size;
 	bool     is_aot;

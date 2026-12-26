@@ -2,7 +2,7 @@
 #ifndef ASTER_INPUT_H
 #define ASTER_INPUT_H
 
-#include "types.h"
+#include "services.h"
 
 #define ASTER_INPUT_TOUCH    1u
 #define ASTER_INPUT_KEYS     2u
@@ -15,13 +15,15 @@ typedef struct {
 	uint32_t has_gesture; /* reserved, 0 in V1 */
 } aster_input_info_t;
 
-ASTER_I("aster_input_get_info") int32_t aster_input_get_info(aster_input_info_t *info, uint32_t info_size);
+ASTER_API(15, 1, 2, int32_t, aster_input_get_info,
+	  (aster_input_info_t *info, uint32_t info_size), (info, info_size));
 
 /* Poll last touch state without waiting for events (convenience for games).
  * Returns number of points written (0..max), or negative error. Each point is
  * exactly three u32 values (x, y, action), 12 bytes. Stable slot identity is
  * available on ASTER_EVENT_TOUCH, not in this legacy snapshot record. */
-ASTER_I("aster_input_touch") int32_t aster_input_touch(uint32_t points_offset, uint32_t max_points);
+ASTER_API(15, 2, 2, int32_t, aster_input_touch,
+	  (uint32_t points_offset, uint32_t max_points), (points_offset, max_points));
 
 typedef struct {
 	uint32_t x;
@@ -41,7 +43,7 @@ typedef struct {
  * currently-pressed codes into a u32 array, returns the count written, or a
  * negative error): lets a UI re-sync held keys after missing an edge, and
  * drive auto-repeat with a timer. Codes >= 0xFFFF are not reported. */
-ASTER_I("aster_input_keys_state") int32_t aster_input_keys_state(uint32_t codes_offset,
-							   uint32_t max_codes);
+ASTER_API(7, 7, 2, int32_t, aster_input_keys_state,
+	  (uint32_t codes_offset, uint32_t max_codes), (codes_offset, max_codes));
 
 #endif /* ASTER_INPUT_H */

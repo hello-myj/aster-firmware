@@ -4,7 +4,7 @@
 #ifndef ASTER_TIME_H
 #define ASTER_TIME_H
 
-#include "types.h"
+#include "services.h"
 
 #define ASTER_TIME_FLAG_SYNCED (1u << 0)
 
@@ -26,7 +26,6 @@ typedef struct {
  * unix_ms is always UTC; broken-down calendar fields use the board's local
  * timezone. Before the first successful SNTP sync, the device returns its
  * configured default clock and leaves ASTER_TIME_FLAG_SYNCED clear. */
-ASTER_I("aster_time_get") int32_t aster_time_get(
-	aster_time_info_t *out, uint32_t size);
+ASTER_API(6, 1, 2, int32_t, aster_time_get, (aster_time_info_t *out, uint32_t size), (out, size));
 
 #endif /* ASTER_TIME_H */

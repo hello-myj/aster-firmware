@@ -30,6 +30,38 @@ bool aster_pkg_in_bounds(uint32_t off, size_t len, size_t total, size_t base)
 	return o >= base && o <= total && len <= total - o;
 }
 
+/* Parse the same major.minor[.patch] representation used by the SDK. */
+static bool parse_abi(const char *text, uint32_t *packed)
+{
+	uint32_t version = 0;
+	for (int shift = 16; shift >= 0; shift -= 8) {
+		if (*text < '0' || *text > '9')
+			return false;
+		unsigned part = 0, digits = 0;
+		while (*text >= '0' && *text <= '9') {
+			part = part * 10u + (unsigned)(*text++ - '0');
+			if (++digits > 3 || part > 255)
+				return false;
+		}
+		version |= part << shift;
+		if (!*text && shift != 16) {
+			*packed = version;
+			return true;
+		}
+		if (*text++ != '.')
+			return false;
+	}
+	return false;
+}
+
+bool aster_pkg_abi_allowed(uint32_t device, const char *minimum, const char *target)
+{
+	uint32_t min, built;
+	return minimum && target && parse_abi(minimum, &min) && parse_abi(target, &built) &&
+	       (device >> 16) == (min >> 16) && (device >> 16) == (built >> 16) &&
+	       min <= device && min <= built;
+}
+
 int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_t size,
                      aster_manifest_t *m, const uint8_t **wasm, size_t *wasm_len,
                      const uint8_t **aot, size_t *aot_len, uint32_t *aot_target)
@@ -142,7 +174,12 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 	m->requires_n = (uint32_t)required;
 	m->supported_boards_n = (uint32_t)boards;
 	m->optional_n = aster_json_str_array(jbuf, "optional", m->optional, 8);
-	m->permissions_n = aster_json_str_array(jbuf, "permissions", m->permissions, 8);
+	int permissions = aster_pkg_read_permissions(jbuf, m->permissions);
+	if (permissions < 0) {
+		policy->release(jbuf);
+		return ASTER_ECORRUPT;
+	}
+	m->permissions_n = (uint32_t)permissions;
 	{
 		char cat[16];
 
@@ -185,22 +222,9 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 		return ASTER_ECORRUPT;
 	}
 
-	/* ABI compatibility: device major must equal app major, and the device
-	 * minor must be >= the app's declared abi_min. An app that hard-imports
-	 * a newer native symbol (e.g. the appmgr family) must bump abi_min, so
-	 * older firmware rejects at install instead of trapping at launch. */
-	uint32_t dev = policy->abi_version;
-	uint32_t appmajor = 1, appminor = 0;
-	if (m->abi_min[0]) {
-		appmajor = (uint32_t)atoi(m->abi_min);
-		const char *dot = strchr(m->abi_min, '.');
-		if (dot) {
-			appminor = (uint32_t)atoi(dot + 1);
-		}
-	}
-	if ((dev >> 16) != appmajor || (((dev >> 8) & 0xFFu) < appminor)) {
-		report(policy, true, "abi mismatch: 需用新 SDK 重编 (device %u.%u app min %u.%u)",
-		       dev >> 16, (dev >> 8) & 0xFFu, appmajor, appminor);
+	if (!aster_pkg_abi_allowed(policy->abi_version, m->abi_min, m->abi_target)) {
+		report(policy, true, "abi mismatch: rebuild with matching SDK (min %s, target %s)",
+		       m->abi_min, m->abi_target);
 		return ASTER_EABI;
 	}
 
@@ -427,7 +451,7 @@ int aster_json_str_array(const char *json, const char *key, char arr[][24], int 
 
 /* The package stores up to eight capability names. Refuse an invalid or
  * oversized list before normalizing it to disk so no mandatory entry is lost. */
-static int read_id_list(const char *json, const char *key, char *names, size_t stride)
+static int read_id_list(const char *json, const char *key, char *names, size_t stride, int limit)
 {
 	const char *p = find_key(json, key);
 	if (!p)
@@ -440,7 +464,7 @@ static int read_id_list(const char *json, const char *key, char *names, size_t s
 		return 0;
 	int count = 0;
 	for (;;) {
-		if (count == 8 || *p++ != '"')
+		if (count == limit || *p++ != '"')
 			return -1;
 		size_t length = strspn(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-");
 		if (!length || length >= stride || p[length] != '"')
@@ -461,12 +485,17 @@ static int read_id_list(const char *json, const char *key, char *names, size_t s
 
 int aster_pkg_read_requires(const char *json, char names[8][24])
 {
-	return read_id_list(json, "requires", (char *)names, sizeof(names[0]));
+	return read_id_list(json, "requires", (char *)names, sizeof(names[0]), 8);
+}
+
+int aster_pkg_read_permissions(const char *json, char names[ASTER_MAX_PERMISSIONS][24])
+{
+	return read_id_list(json, "permissions", (char *)names, sizeof(names[0]), ASTER_MAX_PERMISSIONS);
 }
 
 int aster_pkg_read_boards(const char *json, char boards[8][40])
 {
-	return read_id_list(json, "supported_boards", (char *)boards, sizeof(boards[0]));
+	return read_id_list(json, "supported_boards", (char *)boards, sizeof(boards[0]), 8);
 }
 
 bool aster_pkg_board_allowed(char boards[][40], int count, const char *board_id)

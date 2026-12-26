@@ -15,7 +15,7 @@
 #ifndef ASTER_IMG_H
 #define ASTER_IMG_H
 
-#include "types.h"
+#include "services.h"
 
 /* Decoded format (mirrors the firmware's aster_img_fmt_t) */
 #define ASTER_IMG_FMT_UNKNOWN 0u
@@ -64,8 +64,8 @@ typedef struct {
  * buffer before committing. path is sandboxed exactly like aster_fs_open, and
  * the manifest must declare permission "fs". Returns ASTER_OK, or
  * ASTER_ENOENT / ASTER_EINVAL / ASTER_ECORRUPT / ASTER_EPERM. */
-ASTER_I("aster_img_probe") int32_t aster_img_probe(const char *path, uint32_t path_len,
-					     aster_img_info_t *out, uint32_t out_size);
+ASTER_API(10, 1, 4, int32_t, aster_img_probe,
+	  (const char *path, uint32_t path_len, aster_img_info_t *out, uint32_t out_size), (path, path_len, out, out_size));
 
 /* Decode `path` (sandboxed; permission "fs") into args->dst_off as
  * small-endian RGB565, downscaled to fit cap_w x cap_h (aspect kept, never
@@ -73,8 +73,7 @@ ASTER_I("aster_img_probe") int32_t aster_img_probe(const char *path, uint32_t pa
  * memory, so an app can only scribble inside its own buffers. ASTER_OK on
  * success with out_w/out_h set; the caller then pushes the region with
  * aster_surface_flush(). */
-ASTER_I("aster_img_render") int32_t aster_img_render(const char *path, uint32_t path_len,
-					       aster_img_render_args_t *args,
-					       uint32_t args_size);
+ASTER_API(10, 2, 4, int32_t, aster_img_render,
+	  (const char *path, uint32_t path_len, aster_img_render_args_t *args, uint32_t args_size), (path, path_len, args, args_size));
 
 #endif /* ASTER_IMG_H */

@@ -172,12 +172,12 @@ static aster_error_t bmp_probe_fill(bmp_t *b, const uint8_t dib[40], uint32_t fi
 		        !ok_bpp || !ok_comp || b->w == 0 || b->h == 0 || b->w > BMP_MAX_W;
 		if (!ok_comp)
 			snprintf(info->why, sizeof(info->why), "BMP compression %u / bpp %u",
-			         b->compression, b->bpp);
+			         (unsigned)b->compression, (unsigned)b->bpp);
 		else if (b->w > BMP_MAX_W)
-			snprintf(info->why, sizeof(info->why), "BMP width %u > %u", b->w,
-			         BMP_MAX_W);
+			snprintf(info->why, sizeof(info->why), "BMP width %u > %u", (unsigned)b->w,
+			         (unsigned)BMP_MAX_W);
 		else if (!ok_bpp)
-			snprintf(info->why, sizeof(info->why), "BMP bpp %u", b->bpp);
+			snprintf(info->why, sizeof(info->why), "BMP bpp %u", (unsigned)b->bpp);
 		info->too_big = false; /* streamed: size-independent memory */
 	}
 	if (!ok_bpp || !ok_comp || b->w == 0 || b->h == 0 || b->w > BMP_MAX_W)

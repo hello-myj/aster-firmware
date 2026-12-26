@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef ASTER_PLAYER_H
 #define ASTER_PLAYER_H
+#include "services.h"
 #include "system.h"
 /* ABI 4.4: optional, system-owned media session; survives APP exit. */
 #define ASTER_PLAYER_CAP_WAV 1u
@@ -59,10 +60,10 @@ typedef struct {
     char path[256]; /* PLAY_FILE: absolute APP sandbox path, NUL terminated. */
 } aster_player_request_t;
 
-ASTER_I("aster_player_get_info")
-int32_t aster_player_get_info(aster_player_info_t *info, uint32_t size);
-ASTER_I("aster_player_control")
-int32_t aster_player_control(const aster_player_request_t *request, uint32_t size);
+ASTER_API(5, 2, 2, int32_t, aster_player_get_info,
+	  (aster_player_info_t *info, uint32_t size), (info, size));
+ASTER_API(5, 3, 2, int32_t, aster_player_control,
+	  (const aster_player_request_t *request, uint32_t size), (request, size));
 /* ABI 4.5: bounded Classic audio-device discovery snapshot. Connect uses the
  * displayed address in request.path, never a possibly stale list index. */
 #define ASTER_PLAYER_BT_DEVICES_MAX 8u
@@ -86,6 +87,6 @@ typedef struct {
     aster_player_bt_device_t devices[ASTER_PLAYER_BT_DEVICES_MAX];
 } aster_player_bt_list_t;
 
-ASTER_I("aster_player_bt_list")
-int32_t aster_player_bt_list(aster_player_bt_list_t *list, uint32_t size);
+ASTER_API(5, 1, 2, int32_t, aster_player_bt_list,
+	  (aster_player_bt_list_t *list, uint32_t size), (list, size));
 #endif

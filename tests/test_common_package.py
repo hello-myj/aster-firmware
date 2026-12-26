@@ -16,7 +16,7 @@ class CommonPackage(unittest.TestCase):
             for target in ("xtensa", "riscv"):
                 manifest = json.dumps({"product": "aster", "target_id": target,
                     "id": "test.shared", "name": "Shared", "version": "1.0.0",
-                    "abi": {"min": "4.3"}, "requires": ["display"], "supported_boards": ["test.one", "test.two"],
+                    "abi": {"min": "4.3", "target": "4.3.0"}, "requires": ["display"], "supported_boards": ["test.one", "test.two"],
                     "orientation": "landscape"}).encode()
                 wasm = (64 + len(manifest) + 3) & ~3
                 image = bytearray(wasm + 8)
@@ -39,6 +39,20 @@ static void release(void *p){if(p)live--;free(p);}
 static bool feature(uint32_t bit){assert(bit == 0);return supported;}
 int main(int argc,char **argv){
  assert(argc==3);
+ assert(aster_pkg_abi_allowed(0x050000,"5.0","5.0.0"));
+ assert(aster_pkg_abi_allowed(0x050001,"5.0.1","5.1"));
+ assert(!aster_pkg_abi_allowed(0x050000,"4.7","5.0"));
+ assert(!aster_pkg_abi_allowed(0x050000,"5.0","4.7.0"));
+ assert(!aster_pkg_abi_allowed(0x050000,"5.0.1","5.1"));
+ assert(!aster_pkg_abi_allowed(0x050000,"5.0",""));
+ assert(!aster_pkg_abi_allowed(0x050000,"5.0.0x","5.0"));
+ assert(!aster_pkg_abi_allowed(0x050000,"5.0","5.256"));
+ assert(!aster_pkg_abi_allowed(0x050200,"5.2","5.1"));
+ char perms[ASTER_MAX_PERMISSIONS][24];
+ assert(aster_pkg_read_permissions("{\"permissions\":[\"fs\",\"sd\",\"kv\",\"appmgr\",\"wifi\",\"net\",\"cli\",\"pcm\",\"mic\",\"camera\"]}",perms)==10);
+ assert(!strcmp(perms[9],"camera"));
+ assert(aster_pkg_read_permissions("{\"permissions\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\"]}",perms)<0);
+ assert(aster_pkg_read_permissions("{\"permissions\":1,\"optional\":[\"net\"]}",perms)<0);
  const char *targets[]={"xtensa","riscv"};
  for(int i=0;i<2;i++){
   FILE *f=fopen(argv[i+1],"rb");assert(f);uint8_t image[2048];size_t n=fread(image,1,sizeof(image),f);fclose(f);

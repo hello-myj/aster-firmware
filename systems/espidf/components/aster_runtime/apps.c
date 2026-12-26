@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 static char handoff[64];
+static bool install_queued;
 
 static void *guest(wasm_exec_env_t env, uint32_t off, uint32_t n)
 {
@@ -83,6 +84,9 @@ static int32_t start(wasm_exec_env_t env, uint32_t off, uint32_t len)
         return ASTER_ENOENT;
     if (rec.state == ASTER_APP_STATE_RUNNING || rec.state == ASTER_APP_STATE_PAUSED)
         return ASTER_EBUSY;
+    r = aster_app_mgr_check_launch(&rec);
+    if (r)
+        return r;
     memcpy(handoff, id, len + 1);
     aster_idf_exit_current(0);
     return 0;
@@ -113,6 +117,15 @@ bool aster_idf_take_handoff(char out[64])
 void aster_idf_reset_handoff(void)
 {
     handoff[0] = 0;
+    install_queued = false;
+}
+
+/* VM task only. The app worker discards a queued install on a stopped run. */
+bool aster_idf_apps_revoke(uint32_t revoked)
+{
+    if (revoked & ASTER_PERM_APPMGR)
+        handoff[0] = 0;
+    return install_queued && (revoked & (ASTER_PERM_APPMGR | ASTER_PERM_FS | ASTER_PERM_KV));
 }
 
 static int32_t install(wasm_exec_env_t env, uint32_t p, uint32_t pn, uint32_t a, uint32_t an)
@@ -133,21 +146,23 @@ static int32_t install(wasm_exec_env_t env, uint32_t p, uint32_t pn, uint32_t a,
     if (r)
         return r;
     r = aster_app_mgr_queue_install(aster_idf_app_identity(), real_package, real_assets);
-    if (!r)
+    if (!r) {
+        install_queued = true;
         aster_idf_exit_current(0);
+    }
     return r;
 }
 
-static NativeSymbol symbols[] = {
-    {"aster_appmgr_count", (void *)count, "()i", NULL},
-    {"aster_appmgr_list", (void *)list, "(iii)i", NULL},
-    {"aster_appmgr_start", (void *)start, "(ii)i", NULL},
-    {"aster_appmgr_uninstall", (void *)uninstall, "(ii)i", NULL},
-    {"aster_appmgr_install", (void *)install, "(iiii)i", NULL},
-};
+#include "services.h"
 
-NativeSymbol *aster_idf_app_symbols(uint32_t *n)
+int32_t aster_idf_svc_apps(SVC_PARAMS)
 {
-    *n = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    switch (route) {
+    SVC_CASE(0, aster_appmgr_count, count);
+    SVC_CASE(3, aster_appmgr_list, list);
+    SVC_CASE(2, aster_appmgr_start, start);
+    SVC_CASE(2, aster_appmgr_uninstall, uninstall);
+    SVC_CASE(4, aster_appmgr_install, install);
+    default: return ASTER_ENOTSUP;
+    }
 }

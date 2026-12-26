@@ -2,7 +2,7 @@
 #ifndef ASTER_FS_H
 #define ASTER_FS_H
 
-#include "types.h"
+#include "services.h"
 
 /* Open flags (subset of POSIX) */
 #define ASTER_FS_O_RDONLY 0x01u
@@ -30,22 +30,27 @@ typedef struct {
 /* Paths are app-absolute inside the sandbox:
  *   /data /cache /assets  → /SD:/aster/apps/<id>/…
  *   /music                → /SD:/music  (shared library, read-only)
- *   /sd                   → /SD:        (requires permissions=["sd"])
+ *   /sd                   → /SD:        (requires permissions=["fs", "sd"])
  * The Runtime maps them (design doc sec.40). */
-ASTER_I("aster_fs_open") int32_t aster_fs_open(const char *path, uint32_t path_len, uint32_t flags,
-			 aster_handle_t *out);
-ASTER_I("aster_fs_read") int32_t aster_fs_read(aster_handle_t file, void *dst, uint32_t len);
-ASTER_I("aster_fs_write") int32_t aster_fs_write(aster_handle_t file, const void *src, uint32_t len);
-ASTER_I("aster_fs_seek") int32_t aster_fs_seek(aster_handle_t file, int32_t ofs, uint32_t whence);
-ASTER_I("aster_fs_close") int32_t aster_fs_close(aster_handle_t file);
-ASTER_I("aster_fs_mkdir") int32_t aster_fs_mkdir(const char *path, uint32_t path_len);
-ASTER_I("aster_fs_unlink") int32_t aster_fs_unlink(const char *path, uint32_t path_len);
-ASTER_I("aster_fs_stat") int32_t aster_fs_stat(const char *path, uint32_t path_len, aster_stat_t *st,
-				uint32_t st_size);
+ASTER_API(8, 1, 4, int32_t, aster_fs_open,
+	  (const char *path, uint32_t path_len, uint32_t flags, aster_handle_t *out), (path, path_len, flags, out));
+ASTER_API(8, 2, 3, int32_t, aster_fs_read,
+	  (aster_handle_t file, void *dst, uint32_t len), (file, dst, len));
+ASTER_API(8, 3, 3, int32_t, aster_fs_write,
+	  (aster_handle_t file, const void *src, uint32_t len), (file, src, len));
+ASTER_API(8, 4, 3, int32_t, aster_fs_seek,
+	  (aster_handle_t file, int32_t ofs, uint32_t whence), (file, ofs, whence));
+ASTER_API(8, 5, 1, int32_t, aster_fs_close, (aster_handle_t file), (file));
+ASTER_API(8, 6, 2, int32_t, aster_fs_mkdir, (const char *path, uint32_t path_len), (path, path_len));
+ASTER_API(8, 7, 2, int32_t, aster_fs_unlink,
+	  (const char *path, uint32_t path_len), (path, path_len));
+ASTER_API(8, 8, 4, int32_t, aster_fs_stat,
+	  (const char *path, uint32_t path_len, aster_stat_t *st, uint32_t st_size), (path, path_len, st, st_size));
 /* Opaque dir entry cursor: call repeatedly; returns entry name length or 0 = end, <0 err. */
-ASTER_I("aster_fs_dir_next") int32_t aster_fs_dir_next(aster_handle_t dir, char *name, uint32_t name_max,
-					uint32_t *is_dir);
-ASTER_I("aster_fs_opendir") int32_t aster_fs_opendir(const char *path, uint32_t path_len, aster_handle_t *out);
-ASTER_I("aster_fs_closedir") int32_t aster_fs_closedir(aster_handle_t dir);
+ASTER_API(8, 10, 4, int32_t, aster_fs_dir_next,
+	  (aster_handle_t dir, char *name, uint32_t name_max, uint32_t *is_dir), (dir, name, name_max, is_dir));
+ASTER_API(8, 9, 3, int32_t, aster_fs_opendir,
+	  (const char *path, uint32_t path_len, aster_handle_t *out), (path, path_len, out));
+ASTER_API(8, 11, 1, int32_t, aster_fs_closedir, (aster_handle_t dir), (dir));
 
 #endif /* ASTER_FS_H */

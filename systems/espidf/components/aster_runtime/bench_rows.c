@@ -178,14 +178,31 @@ void aster_bench_rows_cleanup(void)
     fast_frame_pacing = false;
 }
 
-NativeSymbol *aster_bench_rows_symbols(uint32_t *count)
+#include "../../../shared/port/service_dispatch.h"
+
+/* The private lab is only available to the benchmark's own execution
+ * environments and never adds names to the WASM import list. */
+int32_t aster_bench_dispatch(SVC_PARAMS)
 {
-    static NativeSymbol symbols[] = {
-        {"aster_lab_rows", (void *)bench_rows, "(iiii)i", NULL},
-        {"aster_lab_shade_bsp", (void *)aster_bench_bsp_shade, "(iiiiiiii)i", NULL},
-        {"aster_lab_shade_tile", (void *)aster_bench_tile_shade, "(i)i", NULL},
-        {"aster_lab_shade_polygon_tile", (void *)aster_bench_polygon_tile_shade, "(i)i", NULL},
-    };
-    *count = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    if (!aster_bench_rows_allows(env))
+        return ASTER_ENOTSUP;
+    switch (route) {
+    case ASTER_ROUTE(0xfffe, 1):
+        return e ? ASTER_EINVAL : bench_rows(env, a, b, c, d);
+    case ASTER_ROUTE(0xfffe, 2): {
+        uint32_t v[8];
+        if (a || c != sizeof(v) || d || e)
+            return ASTER_EINVAL;
+        const void *args = svc_span(env, b, c);
+        if (!args)
+            return ASTER_EINVAL;
+        memcpy(v, args, sizeof(v));
+        return aster_bench_bsp_shade(env, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+    }
+    case ASTER_ROUTE(0xfffe, 3):
+        return (b | c | d | e) ? ASTER_EINVAL : aster_bench_tile_shade(env, a);
+    case ASTER_ROUTE(0xfffe, 4):
+        return (b | c | d | e) ? ASTER_EINVAL : aster_bench_polygon_tile_shade(env, a);
+    default: return ASTER_ENOTSUP;
+    }
 }

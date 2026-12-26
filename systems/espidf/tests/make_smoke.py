@@ -40,18 +40,22 @@ def module():
          for part in ("MAJOR", "MINOR", "PATCH")]
     abi = (v[0] << 16) | (v[1] << 8) | v[2]
     data = b"\0asm\x01\0\0\0"
-    data += section(1, bytes.fromhex("03 60 00 01 7f 60 00 00 60 01 7f 00"))
-    data += section(2, b"\x02" + name("env") + name("aster_system_get_abi_version") + b"\0\0"
-                    + name("env") + name("aster_app_exit") + b"\0\x02")
+    data += section(1, bytes.fromhex("04 60 00 01 7f 60 00 00 60 01 7f 00 "
+                                    "60 06 7f 7f 7f 7f 7f 7f 01 7f"))
+    data += section(2, b"\x01" + name("env") + name("aster_sys_call") + b"\0\x03")
     data += section(3, bytes([5, 0, 1, 2, 1, 1]))
     data += section(5, bytes([1, 0, 1]))
     exports = [name("memory") + bytes([2, 0])]
-    for index, suffix in enumerate(("init", "start", "event", "stop", "destroy"), 2):
+    for index, suffix in enumerate(("init", "start", "event", "stop", "destroy"), 1):
         exports.append(name("aster_app_" + suffix) + bytes([0, index]))
     data += section(7, bytes([len(exports)]) + b"".join(exports))
     # init checks ABI; event exits immediately; all other lifecycle exports are no-ops.
-    bodies = [b"\0\x10\0\x41" + leb(abi) + bytes.fromhex("46 04 7f 41 00 05 41 7f 0b 0b"),
-              b"\0\x0b", bytes.fromhex("00 41 00 10 01 0b"), b"\0\x0b", b"\0\x0b"]
+    def dispatch(*args):
+        return b"".join(b"\x41" + leb(x) for x in args) + b"\x10\0"
+
+    bodies = [b"\0" + dispatch(0x030102, 0, 0, 0, 0, 0) + b"\x41" + leb(abi)
+              + bytes.fromhex("46 04 7f 41 00 05 41 7f 0b 0b"), b"\0\x0b",
+              b"\0" + dispatch(0x010104, 0, 16, 4, 0, 0) + b"\x1a\x0b", b"\0\x0b", b"\0\x0b"]
     data += section(10, bytes([len(bodies)]) + b"".join(bytes([len(b)]) + b for b in bodies))
     return data
 

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT
- * ABI 4.0: one network import family. Permission "net". TCP/UDP require
+ * Network service 11, permission "net". TCP/UDP require
  * feature "network", HTTP "http", MQTT "mqtt", WebSocket "websocket".
  * TLS still requires feature "tls". Wi-Fi configuration is not this ABI.
  *
- * Six imports replace the 3.x per-protocol imports. Layouts are fixed-width
+ * All network operations use the network domain. Layouts are fixed-width
  * and contain no host pointers. A short, overlapping, or unknown-version
  * buffer returns ASTER_EINVAL. An operation the protocol does not implement
  * returns ASTER_ENOTSUP. Handles are per-APP, generation-tagged, and at most
@@ -11,7 +11,7 @@
  */
 #ifndef ASTER_NET_H
 #define ASTER_NET_H
-#include "types.h"
+#include "services.h"
 
 #define ASTER_NET_ABI_VERSION 1u
 #define ASTER_NET_PROTO_TCP  1u
@@ -19,6 +19,7 @@
 #define ASTER_NET_PROTO_HTTP 3u
 #define ASTER_NET_PROTO_MQTT 4u
 #define ASTER_NET_PROTO_WS   5u
+#define ASTER_NET_WS_HEADERS 1u /* WS only: aster_net_ws_open_t follows the header. */
 
 #define ASTER_NET_OP_SEND        1u
 #define ASTER_NET_OP_RECV        2u
@@ -33,7 +34,7 @@
 #define ASTER_NET_CLASS_TERMINAL   4u
 
 /* Open blob: this header, then aster_net_http_open_t or aster_net_mqtt_open_t
- * when proto is HTTP or MQTT. TCP, UDP and WebSocket have no tail. size is
+ * when proto is HTTP or MQTT. TCP, UDP and ordinary WS have no tail. size is
  * the exact byte count of header plus tail. flags carries MQTT TLS/reconnect/
  * will-retain bits (ASTER_MQTT_FLAG_*). target is the host, URL, or empty. */
 typedef struct {
@@ -47,6 +48,10 @@ typedef struct {
 	uint32_t reserved0;
 	uint32_t reserved1;
 } aster_net_open_hdr_t;
+
+typedef struct {
+	aster_string_t headers;
+} aster_net_ws_open_t;
 
 typedef struct {
 	uint32_t method;
@@ -145,12 +150,15 @@ typedef struct {
 	char ipv4[16];
 } aster_net_io_t;
 
-#if defined(__wasm__)
-ASTER_I("aster_net_info") int32_t aster_net_info(aster_net_info_t *out, uint32_t size);
-ASTER_I("aster_net_open") int32_t aster_net_open(const aster_net_open_hdr_t *req, uint32_t size);
-ASTER_I("aster_net_io") int32_t aster_net_io(uint32_t handle, uint32_t op, aster_net_io_t *io, uint32_t size);
-ASTER_I("aster_net_status") int32_t aster_net_status(uint32_t handle, aster_net_status_hdr_t *out, uint32_t size);
-ASTER_I("aster_net_cancel") int32_t aster_net_cancel(uint32_t handle);
-ASTER_I("aster_net_close") int32_t aster_net_close(uint32_t handle);
+#if defined(__wasm__) || defined(ESP_PLATFORM) || defined(__ZEPHYR__)
+ASTER_API(11, 1, 2, int32_t, aster_net_info, (aster_net_info_t *out, uint32_t size), (out, size));
+ASTER_API(11, 2, 2, int32_t, aster_net_open,
+	  (const aster_net_open_hdr_t *req, uint32_t size), (req, size));
+ASTER_API(11, 4, 4, int32_t, aster_net_io,
+	  (uint32_t handle, uint32_t op, aster_net_io_t *io, uint32_t size), (handle, op, io, size));
+ASTER_API(11, 3, 3, int32_t, aster_net_status,
+	  (uint32_t handle, aster_net_status_hdr_t *out, uint32_t size), (handle, out, size));
+ASTER_API(11, 5, 1, int32_t, aster_net_cancel, (uint32_t handle), (handle));
+ASTER_API(11, 6, 1, int32_t, aster_net_close, (uint32_t handle), (handle));
 #endif
 #endif /* ASTER_NET_H */

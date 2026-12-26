@@ -132,7 +132,13 @@ static int open_client(void)
              "ws",
 #endif
              port);
+#ifdef ASTER_WS_TLS_TEST
+    char auth[] = "Authorization: Bearer local-fixture\r\nDevice-Id: device\r\n";
+    int h = aster_ws_svc_open_headers(2, url, 10000, auth, sizeof(auth) - 1);
+    memset(auth, 0, sizeof(auth));
+#else
     int h = aster_ws_svc_open(2, url, 10000);
+#endif
     assert(h > 0);
     return h;
 }
@@ -151,6 +157,12 @@ static void upgrade(void)
         if (strstr(b, "\r\n\r\n"))
             break;
     }
+#ifdef ASTER_WS_TLS_TEST
+    assert(strstr(b, "\r\nAuthorization: Bearer local-fixture\r\nDevice-Id: device\r\n\r\n"));
+    assert(!ws_client->assembly_length && !ws_client->assembly[0] && !ws_client->output[0]);
+#else
+    assert(!strstr(b, "Authorization:"));
+#endif
     char *key = strstr(b, "Sec-WebSocket-Key: ");
     assert(key);
     key += 19;
@@ -236,6 +248,14 @@ int main(void)
     socklen_t len = sizeof(a);
     assert(!getsockname(server, (struct sockaddr *)&a, &len));
     port = ntohs(a.sin_port);
+    const char auth[] = "Authorization: Bearer test\r\n";
+    assert(aster_ws_svc_open_headers(2, "ws://127.0.0.1/", 10000, auth, sizeof(auth) - 1)
+           == -EINVAL);
+#ifdef ASTER_WS_TLS_TEST
+    assert(aster_ws_svc_open_headers(2, "wss://127.0.0.1/", 10000, "Host: x\r\n", 9)
+           == -EINVAL);
+    assert(!ws_client && !psram_live);
+#endif
     unsigned h = open_client();
     upgrade();
     assert(aster_ws_svc_open(3, "ws://127.0.0.1/", 1000) == -ENOSPC);

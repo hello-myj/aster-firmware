@@ -8,7 +8,7 @@
 #include <string.h>
 #include <limits.h>
 
-/* Reuse the shipping ABI 4 checked bridges, including protocol ownership,
+/* Reuse the network service bridge, including protocol ownership,
  * bounded payload copies, status/error mapping and stale-handle protection. */
 typedef struct {
     uint64_t network_owner;
@@ -16,6 +16,7 @@ typedef struct {
 
 static aster_app_ctx_t context;
 
+#if IS_ENABLED(CONFIG_ASTER_NET)
 static aster_app_ctx_t *ctx_of(wasm_exec_env_t env)
 {
     (void)env;
@@ -27,15 +28,13 @@ static bool aster_ctx_perm(aster_app_ctx_t *ctx, uint32_t bit)
     (void)ctx;
     return aster_idf_has_permission(bit);
 }
+#endif
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
 #include "../../../zephyr/runtime/aster_network_bridge.inc"
 #include "../../../zephyr/runtime/aster_http_bridge.inc"
 #include "../../../zephyr/runtime/aster_mqtt_bridge.inc"
 #include "../../../zephyr/runtime/aster_ws_bridge.inc"
 #include "../../../zephyr/runtime/aster_net_bridge.inc"
-#pragma GCC diagnostic pop
 
 void aster_idf_network_cleanup(void)
 {
@@ -62,17 +61,17 @@ bool aster_idf_network_event(aster_event_t *out)
     return true;
 }
 
-static NativeSymbol symbols[] = {
-    {"aster_net_info", (void *)n_net_info, "(ii)i", NULL},
-    {"aster_net_open", (void *)n_net_open, "(ii)i", NULL},
-    {"aster_net_status", (void *)n_net_status, "(iii)i", NULL},
-    {"aster_net_io", (void *)n_net_io, "(iiii)i", NULL},
-    {"aster_net_cancel", (void *)n_net_cancel, "(i)i", NULL},
-    {"aster_net_close", (void *)n_net_close, "(i)i", NULL},
-};
+#include "services.h"
 
-NativeSymbol *aster_idf_network_symbols(uint32_t *n)
+int32_t aster_idf_svc_network(SVC_PARAMS)
 {
-    *n = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    switch (route) {
+    SVC_CASE(2, aster_net_info, n_net_info);
+    SVC_CASE(2, aster_net_open, n_net_open);
+    SVC_CASE(3, aster_net_status, n_net_status);
+    SVC_CASE(4, aster_net_io, n_net_io);
+    SVC_CASE(1, aster_net_cancel, n_net_cancel);
+    SVC_CASE(1, aster_net_close, n_net_close);
+    default: return ASTER_ENOTSUP;
+    }
 }

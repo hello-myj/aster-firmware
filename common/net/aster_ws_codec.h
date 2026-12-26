@@ -5,6 +5,8 @@
 #define ASTER_WS_MESSAGE_MAX 4096u
 #define ASTER_WS_WIRE_MAX (ASTER_WS_MESSAGE_MAX + 10u)
 #define ASTER_WS_HANDSHAKE_MAX 2048u
+#define ASTER_WS_EXTRA_MAX 768u
+bool aster_ws_headers_valid(const uint8_t *data, size_t length);
 
 struct aster_ws_frame {
     uint8_t opcode;

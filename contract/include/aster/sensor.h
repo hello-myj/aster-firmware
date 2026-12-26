@@ -9,11 +9,11 @@
 #ifndef ASTER_SENSOR_H
 #define ASTER_SENSOR_H
 
-#include "types.h"
+#include "services.h"
 
 /* out_xyz: wasm offset of float[3] = {x, y, z}; size must be
  * 3 * sizeof(float). ASTER_EINVAL on bad size / bad pointer. */
-ASTER_I("aster_accel_read") int32_t aster_accel_read(float *out_xyz, uint32_t size);
-ASTER_I("aster_gyro_read")  int32_t aster_gyro_read(float *out_xyz, uint32_t size);
+ASTER_API(7, 1, 2, int32_t, aster_accel_read, (float *out_xyz, uint32_t size), (out_xyz, size));
+ASTER_API(7, 2, 2, int32_t, aster_gyro_read, (float *out_xyz, uint32_t size), (out_xyz, size));
 
 #endif /* ASTER_SENSOR_H */

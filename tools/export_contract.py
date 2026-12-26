@@ -20,11 +20,52 @@ def abi_version():
                     for key in ("MAJOR", "MINOR", "PATCH"))
 
 
+def service_contract(files):
+    header = files["include/aster/services.h"].decode()
+    domains = {name: [] for name in re.findall(r"^\s*X\((aster_\w+_call)\)", header, re.M)}
+    signatures = {name: "(iiiiii)i" for name in domains}
+    masks = {}
+    for sid, gate, mask in re.findall(r"X\((\d+), \w+, (aster_\w+_call), (0x\w+)u\)", header):
+        if gate not in domains or int(sid) in masks:
+            raise ValueError(f"invalid service binding: {gate} {sid}")
+        masks[int(sid)] = int(mask, 16)
+        domains[gate].append(int(sid))
+    if not domains or not all(domains.values()):
+        raise ValueError("empty import domain")
+
+    operations = {}
+    routes = set()
+    for path, data in sorted(files.items()):
+        for sid, op, argc, name in re.findall(
+                r"^ASTER_API\((\d+), (\d+), (\d+), \w+, (aster_\w+),", data.decode(), re.M):
+            route = int(sid) << 16 | 1 << 8 | int(op)
+            if (not 3 <= int(sid) <= 65535 or not 1 <= int(op) <= 31
+                    or name in operations or route in routes):
+                raise ValueError(f"invalid or duplicate service route: {path} {name}")
+            routes.add(route)
+            operations[name] = {"route": route, "argc": int(argc)}
+    actual = {}
+    for route in routes:
+        sid, op = route >> 16, route & 255
+        actual[sid] = actual.get(sid, 0) | (1 << op)
+    if actual != {sid: mask for sid, mask in masks.items() if sid > 2}:
+        raise ValueError("service masks do not match public operations")
+    return signatures, domains, operations
+
+
+def permission_bits(root=ROOT):
+    header = (root / "systems/zephyr/services/aster_perms.h").read_text(encoding="utf-8")
+    bits = {name.lower(): 1 << int(bit) for name, bit in
+            re.findall(r"#define\s+ASTER_PERM_(\w+)\s+\(1u << (\d+)\)", header)}
+    if len(set(bits.values())) != len(bits) or not bits or max(bits.values()) >= 1 << 32:
+        raise ValueError("permissions must have unique bits in a 32-bit mask")
+    return bits
+
+
 def bundle_files():
     files = {p.relative_to(ROOT / "contract").as_posix(): p.read_bytes().replace(b"\r\n", b"\n")
              for p in (ROOT / "contract/include").rglob("*.h")}
-    native = (ROOT / "systems/zephyr/runtime/aster_native.c").read_text(encoding="utf-8")
-    signatures = dict(re.findall(r'\{\s*"(aster_[a-z0-9_]+)"\s*,[^,]+,\s*"([^"]+)"', native))
+    signatures, domains, operations = service_contract(files)
     libc = (ROOT / "modules/wamr/core/iwasm/libraries/libc-builtin/libc_builtin_wrapper.c").read_text(encoding="utf-8")
     table = libc.split("native_symbols_libc_builtin[] = {", 1)[1].split("};", 1)[0]
     names = set(re.findall(r'REG_NATIVE_FUNC\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,', table))
@@ -33,7 +74,7 @@ def bundle_files():
     abi = abi_version()
     api = {"schema": 1, "product": "aster", "abi": abi,
            "imports": {"env": sorted(names | signatures.keys())},
-           "signatures": signatures, "package_format": "ASTP",
+           "signatures": signatures, "domains": domains, "operations": operations, "package_format": "ASTP",
            "runtime": {"name": "wamr", "version": "2.4.3"},
            "aot_backends": {"xtensa": "xtensa-esp32s3", "riscv32": "riscv",
                             "thumbv7": "thumb-v7", "thumbv8": "cortex-m", "x86_64": "x86-64"}}
@@ -41,6 +82,7 @@ def bundle_files():
     api["feature_bits"] = {feature_names.get(name, name.lower()): int(bit)
                            for name, bit in re.findall(r"#define\s+ASTER_FEATURE_(\w+)\s+(\d+)u", version)}
     api["feature_bits"]["storage.app"] = api["feature_bits"]["filesystem"]
+    api["permissions"] = permission_bits()
     files["contract/api.json"] = (json.dumps(api, indent=2) + "\n").encode()
     for path in (ROOT / "hardware").glob("*.json"):
         public = json.loads(path.read_text(encoding="utf-8"))["public"]

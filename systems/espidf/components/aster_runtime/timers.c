@@ -82,13 +82,13 @@ void aster_idf_timers_cleanup(void)
     memset(timers, 0, sizeof(timers));
 }
 
-static NativeSymbol symbols[] = {
-    {"aster_timer_create", (void *)create, "(iiii)i", NULL},
-    {"aster_timer_destroy", (void *)destroy, "(i)i", NULL},
-};
+#include "services.h"
 
-NativeSymbol *aster_idf_timer_symbols(uint32_t *count)
+int32_t aster_idf_svc_timers(SVC_PARAMS)
 {
-    *count = 2;
-    return symbols;
+    switch (route) {
+    SVC_CASE(4, aster_timer_create, create);
+    SVC_CASE(1, aster_timer_destroy, destroy);
+    default: return ASTER_ENOTSUP;
+    }
 }

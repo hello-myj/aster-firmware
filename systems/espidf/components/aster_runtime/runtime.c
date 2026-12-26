@@ -10,6 +10,7 @@
 #include <time.h>
 #include <stdatomic.h>
 #include "aster_idf_runtime.h"
+#include "../../../shared/port/guest_lifecycle.h"
 #include "aux_stack.h"
 #include "graphics.h"
 #include "timers.h"
@@ -78,7 +79,9 @@ void aster_idf_exit_current(int code)
 static atomic_bool stop_requested;
 static atomic_bool pause_requested;
 static atomic_int stop_reason;
-static atomic_uint callback_deadline;
+/* Protected by instance_guard. A deadline of zero means no guest callback
+ * is armed. Keep the native clock width across the 32-bit guest ms wrap. */
+static int64_t callback_deadline_us;
 /* Owned by the VM task. Only verified decoder progress can spend this
  * allowance. Repeated native calls share it until the guest returns. */
 enum { IMAGE_WORK_BUDGET_MS = 10000 };
@@ -122,9 +125,12 @@ bool aster_idf_is_running(void)
 
 void aster_idf_clear_stop(void)
 {
+    instance_lock();
+    callback_deadline_us = 0;
     atomic_store(&stop_reason, 0);
     atomic_store(&pause_requested, false);
     atomic_store(&stop_requested, false);
+    instance_unlock();
 }
 
 int aster_idf_request_pause(bool pause)
@@ -142,36 +148,43 @@ bool aster_idf_stop_is_requested(void)
     return atomic_load(&stop_requested);
 }
 
+/* First stop wins. Keep the instance pinned until the interrupt has been
+ * issued so a delayed watchdog cannot terminate a successor callback. */
+static void stop_locked(int reason, bool interrupt)
+{
+    if (atomic_load(&stop_requested))
+        return;
+    callback_deadline_us = 0;
+    atomic_store(&stop_reason, reason);
+    atomic_store(&stop_requested, true);
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+    aster_idf_audio_cancel_record(true);
+#endif
+    if (interrupt && active_instance)
+        wasm_runtime_terminate(active_instance);
+}
+
 void aster_idf_check_watchdog(void)
 {
     instance_lock();
-    uint32_t deadline = atomic_load(&callback_deadline);
-    if (active_instance && deadline &&
-        (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - deadline) >= 0) {
-        atomic_store(&stop_reason, ASTER_ETIMEDOUT);
-        atomic_store(&stop_requested, true);
-#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
-        aster_idf_audio_cancel_record(true);
-#endif
-        wasm_runtime_terminate(active_instance);
-    }
+    if (active_instance && callback_deadline_us && esp_timer_get_time() >= callback_deadline_us)
+        stop_locked(ASTER_ETIMEDOUT, true);
     instance_unlock();
 }
 
 bool aster_idf_image_progress(void *context)
 {
     uint32_t *previous_ms = context;
-    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    instance_lock();
+    int64_t now_us = esp_timer_get_time();
+    uint32_t now = (uint32_t)(now_us / 1000);
     uint32_t elapsed = now - *previous_ms;
     *previous_ms = now;
-    instance_lock();
-    uint32_t deadline = atomic_load(&callback_deadline);
-    bool allowed = deadline && (int32_t)(deadline - now) > 0 &&
+    bool allowed = now_us < callback_deadline_us &&
                    !atomic_load(&stop_requested) && elapsed <= image_work_left;
     if (allowed) {
         image_work_left -= elapsed;
-        deadline += elapsed;
-        atomic_store(&callback_deadline, deadline ? deadline : 1);
+        callback_deadline_us += (int64_t)elapsed * 1000;
     }
     instance_unlock();
     return allowed;
@@ -179,13 +192,8 @@ bool aster_idf_image_progress(void *context)
 
 void aster_idf_request_stop(void)
 {
-    atomic_store(&stop_requested, true);
-#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
-    aster_idf_audio_cancel_record(true);
-#endif
     instance_lock();
-    if (active_instance)
-        wasm_runtime_terminate(active_instance);
+    stop_locked(ASTER_OK, true);
     instance_unlock();
 }
 
@@ -265,12 +273,6 @@ static int32_t system_info(wasm_exec_env_t env, uint32_t off, uint32_t size)
     return 0;
 }
 
-static int32_t display_count(wasm_exec_env_t env)
-{
-    (void)env;
-    return aster_idf_display_count();
-}
-
 static void app_exit(wasm_exec_env_t env, int32_t code)
 {
     (void)env;
@@ -307,20 +309,127 @@ static bool raster_batch_frame;
 #endif
 #include "../../../shared/port/app_extensions.inc"
 
-static NativeSymbol symbols[] = {
-    {"aster_gfx_accel_get_info", (void *)n_gfx_accel_info, "(ii)i", NULL},
-    {"aster_gfx_accel_render", (void *)n_gfx_accel_render, "(ii)i", NULL},
-    {"aster_gfx_accel_render_batch", (void *)n_gfx_accel_render_batch, "(ii)i", NULL},
-    {"aster_cli_exec", (void *)n_cli_exec, "(iiii)i", NULL},
-    {"aster_system_get_abi_version", (void *)abi_version, "()i", NULL},
-    {"aster_system_get_info", (void *)system_info, "(ii)i", NULL},
-    {"aster_system_has_feature", (void *)has_feature, "(i)i", NULL},
-    {"aster_log", (void *)app_log, "(iii)", NULL},
-    {"aster_time_now_ms", (void *)now_ms, "()i", NULL},
-    {"aster_app_exit", (void *)app_exit, "(i)", NULL},
-    {"aster_app_set_framerate", (void *)set_framerate, "(i)i", NULL},
-    {"aster_display_count", (void *)display_count, "()i", NULL},
+#include "services.h"
+#if CONFIG_ASTER_BOARD_OSPTEK_P4 && !defined(ASTER_IDF_HOST_TEST)
+#define SVC_PCM 1
+static wasm_exec_env_t vm_owner;
+#include "pcm_service.inc"
+#endif
+#ifdef ESP_PLATFORM
+#include "permissions.inc"
+#endif
+
+typedef int32_t (*service_fn_t)(SVC_PARAMS);
+static int32_t runtime_invoke(SVC_PARAMS)
+{
+    switch (route) {
+    SVC_CASE(2, aster_gfx_accel_get_info, n_gfx_accel_info);
+    SVC_CASE(2, aster_gfx_accel_render, n_gfx_accel_render);
+    SVC_CASE(2, aster_gfx_accel_render_batch, n_gfx_accel_render_batch);
+    SVC_CASE(4, aster_cli_exec, n_cli_exec);
+    SVC_CASE(0, aster_system_get_abi_version, abi_version);
+    SVC_CASE(2, aster_system_get_info, system_info);
+    SVC_CASE(1, aster_system_has_feature, has_feature);
+    SVC_CASE(1, aster_app_set_framerate, set_framerate);
+    default: return ASTER_ENOTSUP;
+    }
+}
+
+static const service_fn_t services[] = {
+    [ASTER_SVC_SYSTEM] = runtime_invoke,
+    [ASTER_SVC_CLOCK] = aster_idf_svc_clock,
+    [ASTER_SVC_DEVICES] = aster_idf_svc_devices,
+    [ASTER_SVC_GRAPHICS] = aster_idf_svc_graphics,
+    [ASTER_SVC_TIMERS] = aster_idf_svc_timers,
+    [ASTER_SVC_RASTER] = runtime_invoke,
+    [ASTER_SVC_INPUT] = aster_idf_svc_graphics,
+#ifdef ESP_PLATFORM
+    [ASTER_SVC_APPS] = aster_idf_svc_apps,
+    [ASTER_SVC_FILES] = aster_idf_svc_files,
+    [ASTER_SVC_IMAGES] = aster_idf_svc_images,
+#ifndef ASTER_IDF_HOST_TEST
+    [ASTER_SVC_AUDIO] = aster_idf_svc_audio,
+    [ASTER_SVC_NETWORK] = aster_idf_svc_network,
+    [ASTER_SVC_WIFI] = aster_idf_svc_wifi,
+#endif
+#endif
 };
+
+static uint32_t idf_operations(uint32_t sid)
+{
+#ifndef ESP_PLATFORM
+    if (sid == ASTER_SVC_GRAPHICS)
+        return 0x1fc0; /* Host runner has surfaces but no font renderer. */
+#endif
+    if (sid <= ASTER_SVC_PCM)
+        return UINT32_MAX;
+    return sid < sizeof(services) / sizeof(services[0]) && services[sid] ? UINT32_MAX : 0;
+}
+
+static int32_t service_invoke(SVC_PARAMS)
+{
+    uint32_t sid = route >> 16;
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS && defined(SVC_PCM)
+    /* The optional graphics helper can still be drawing when the main VM
+     * reaches a safe point. Keep permission-bearing resources on the owner. */
+    if (env != vm_owner && (sid == ASTER_SVC_FILES || sid == ASTER_SVC_IMAGES ||
+        sid == ASTER_SVC_NETWORK || sid == ASTER_SVC_WIFI || sid == ASTER_SVC_AUDIO ||
+        sid == ASTER_SVC_APPS || route == ASTER_OP_aster_cli_exec || route == ASTER_OP_aster_cam_read))
+        return ASTER_EPERM;
+#endif
+    return services[sid](SVC_ARGS);
+}
+
+#define SVC_PORT_MASK idf_operations
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+#define SVC_PERMISSION(env, bit) aster_idf_has_permission(bit)
+#endif
+#if CONFIG_ASTER_P4_BENCHMARK_ROWS
+#define SVC_BENCH aster_bench_dispatch
+#endif
+#define SVC_TIME now_ms
+#define SVC_LOG app_log
+#define SVC_EXIT app_exit
+#include "../../../shared/port/service_dispatch.inc"
+
+static NativeSymbol symbols[] = {
+    ASTER_DOMAIN_MAP(NATIVE_GATE)
+};
+
+static bool begin_callback(void)
+{
+#ifndef CONFIG_ASTER_APP_WATCHDOG_MS
+#define CONFIG_ASTER_APP_WATCHDOG_MS 2000
+#endif
+    instance_lock();
+#ifdef ESP_PLATFORM
+    permissions_sync_locked();
+#endif
+    if (atomic_load(&stop_requested)) {
+        instance_unlock();
+        return false;
+    }
+    image_work_left = IMAGE_WORK_BUDGET_MS;
+    callback_deadline_us = esp_timer_get_time() + CONFIG_ASTER_APP_WATCHDOG_MS * 1000LL;
+    instance_unlock();
+    return true;
+}
+
+static bool end_callback(const char *name)
+{
+    int64_t returned_us = esp_timer_get_time();
+    instance_lock();
+    /* A callback can finish after its deadline between two monitor polls.
+     * Use the final deadline, including verified decoder progress. */
+    if (callback_deadline_us && returned_us >= callback_deadline_us)
+        stop_locked(ASTER_ETIMEDOUT, false);
+    callback_deadline_us = 0;
+    bool stopped = atomic_load(&stop_requested);
+    instance_unlock();
+    if (stopped && atomic_load(&stop_reason) == ASTER_ETIMEDOUT)
+        fprintf(stderr, "%s: callback timed out\n", name);
+    return !stopped;
+}
 
 static int call(wasm_module_inst_t instance, wasm_exec_env_t env, const char *name, uint32_t count,
                 uint32_t *args)
@@ -330,16 +439,14 @@ static int call(wasm_module_inst_t instance, wasm_exec_env_t env, const char *na
         fprintf(stderr, "missing lifecycle export: %s\n", name);
         return 0;
     }
-#ifndef CONFIG_ASTER_APP_WATCHDOG_MS
-#define CONFIG_ASTER_APP_WATCHDOG_MS 2000
-#endif
-    uint32_t deadline = (uint32_t)(esp_timer_get_time() / 1000) + CONFIG_ASTER_APP_WATCHDOG_MS;
-    image_work_left = IMAGE_WORK_BUDGET_MS;
-    atomic_store(&callback_deadline, deadline ? deadline : 1);
+    if (!begin_callback())
+        return 0;
     bool success = wasm_runtime_call_wasm(env, function, count, args);
-    atomic_store(&callback_deadline, 0);
+    if (!end_callback(name))
+        return 0;
     if (!success) {
-        fprintf(stderr, "%s: %s\n", name, wasm_runtime_get_exception(instance));
+        const char *exception = wasm_runtime_get_exception(instance);
+        fprintf(stderr, "%s: %s\n", name, exception ? exception : "guest call failed");
         return 0;
     }
     return 1;
@@ -352,8 +459,10 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
     (void)perms;
 #endif
 #if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+    instance_lock();
     if (!atomic_load(&stop_requested))
         aster_idf_audio_cancel_record(false);
+    instance_unlock();
 #endif
     exited = 0;
     exit_code = 0;
@@ -433,7 +542,8 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
             return 2;
         }
         snprintf(identity, sizeof(identity), "%s", manifest.id);
-        perms = aster_perm_mask(manifest.permissions, manifest.permissions_n);
+        uint32_t declared = aster_perm_mask(manifest.permissions, manifest.permissions_n);
+        perms = id ? perms & declared : declared;
         wasm_bytes = (uint8_t *)code;
         wasm_size = (uint32_t)length;
     }
@@ -444,11 +554,6 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         free(bytes);
         return ASTER_EABI;
     }
-#endif
-#ifdef ESP_PLATFORM
-    aster_idf_files_context(identity, perms);
-    extern void aster_idf_reset_handoff(void);
-    aster_idf_reset_handoff();
 #endif
     RuntimeInitArgs init = {0};
     init.mem_alloc_type = Alloc_With_Allocator;
@@ -467,88 +572,10 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         free(bytes);
         return 2;
     }
-    uint32_t extra_count;
-#if CONFIG_ASTER_P4_BENCHMARK_ROWS
-    if (bench_rows) {
-        NativeSymbol *private_imports = aster_bench_rows_symbols(&extra_count);
-        if (!wasm_runtime_register_natives("env", private_imports, extra_count)) {
-            wasm_runtime_destroy();
-            free(bytes);
-            return 2;
-        }
-    }
-#endif
-    NativeSymbol *extra = aster_idf_graphics_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
 #ifdef ESP_PLATFORM
-    extra = aster_idf_file_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-    extern NativeSymbol *aster_idf_app_symbols(uint32_t *);
-    extra = aster_idf_app_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-    extern NativeSymbol *aster_idf_image_symbols(uint32_t *);
-    extra = aster_idf_image_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-#ifndef ASTER_IDF_HOST_TEST
-    extern NativeSymbol *aster_idf_wifi_symbols(uint32_t *);
-    extra = aster_idf_wifi_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-    extern NativeSymbol *aster_idf_network_symbols(uint32_t *);
-    extra = aster_idf_network_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-    extern NativeSymbol *aster_idf_audio_symbols(uint32_t *);
-    extra = aster_idf_audio_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
+    extern void aster_idf_reset_handoff(void);
+    aster_idf_reset_handoff();
 #endif
-#endif
-    extra = aster_idf_timer_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-    extern NativeSymbol *aster_idf_clock_symbols(uint32_t *);
-    extra = aster_idf_clock_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
-    extern NativeSymbol *aster_idf_device_symbols(uint32_t *);
-    extra = aster_idf_device_symbols(&extra_count);
-    if (!wasm_runtime_register_natives("env", extra, extra_count)) {
-        wasm_runtime_destroy();
-        free(bytes);
-        return 2;
-    }
     char error[256] = {0};
     bool aot_image = wasm_size >= 4 && !memcmp(wasm_bytes, "\0aot", 4);
     int result = aot_image ? ASTER_EABI : 1;
@@ -589,6 +616,19 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         ? wasm_runtime_load_ex(wasm_bytes, wasm_size, &load_args, error, sizeof(error)) : NULL;
     wasm_module_inst_t instance = NULL;
     wasm_exec_env_t env = NULL;
+#ifdef ASTER_REQUIRE_AOT
+    extern bool aster_idf_aot_has_start(wasm_module_t);
+    if (module && aster_idf_aot_has_start(module)) {
+        fprintf(stderr, "AOT module has an implicit start function\n");
+        result = ASTER_EABI;
+        goto cleanup;
+    }
+#endif
+    if (module && !aster_guest_admit(module)) {
+        fprintf(stderr, "runtime: unresolved import or implicit initializer\n");
+        result = ASTER_EABI;
+        goto cleanup;
+    }
 #ifdef ESP_PLATFORM
     if (module && load_args.wasm_binary_freeable &&
         wasm_runtime_is_underlying_binary_freeable(module)) {
@@ -616,10 +656,12 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
                             ? available_for_heap - heap_alignment : 0;
         if (options.host_managed_heap_size > available_for_heap)
             options.host_managed_heap_size = available_for_heap;
-        /* Legacy shared AOT reserves its effective maximum in one operation.
-         * Private memory reserves only its initial pages and checks at growth. */
+        /* Fixed AOT memory can be folded into a single non-64-KiB page.
+         * Its full size and the appended heap were checked above; applying
+         * a 64-KiB page override would request a larger maximum than exists. */
         uint32_t ceiling = shared ? budget : requested_maximum;
-        options.max_memory_pages = ceiling / ASTER_WASM_PAGE_SIZE;
+        if (!aot_image || module_initial != module_maximum)
+            options.max_memory_pages = ceiling / ASTER_WASM_PAGE_SIZE;
         if (options.max_memory_pages && heap_alignment && options.host_managed_heap_size)
             options.max_memory_pages -= 1 + (options.host_managed_heap_size +
                                    ASTER_WASM_PAGE_SIZE - 1) / ASTER_WASM_PAGE_SIZE;
@@ -655,6 +697,12 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
     result = 1; /* Guest entry below: failures must not restart through fallback. */
     instance_lock();
     active_instance = instance;
+#ifdef ESP_PLATFORM
+    permissions_start_locked(identity, id != NULL, perms);
+#endif
+#ifdef SVC_PCM
+    vm_owner = env;
+#endif
     instance_unlock();
     if (atomic_load(&stop_requested))
         goto cleanup;
@@ -668,11 +716,17 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
     }
     if (!call(instance, env, "aster_app_start", 0, args))
         goto cleanup;
-    void *native = NULL;
-    uint32_t event_offset =
-        (uint32_t)wasm_runtime_module_malloc(instance, sizeof(aster_event_t), &native);
-    if (!event_offset)
+    /* module_malloc may invoke an application-provided allocator. */
+    if (!begin_callback())
         goto cleanup;
+    uint32_t event_offset = aster_guest_event_slot(instance);
+    if (!end_callback("event storage"))
+        goto cleanup;
+    if (!event_offset) {
+        fprintf(stderr, "runtime: no valid event storage\n");
+        result = ASTER_ENOMEM;
+        goto cleanup;
+    }
     bool paused = false;
     int64_t next_frame_us = esp_timer_get_time();
     uint32_t paced_fps = fps, frame_fraction = 0;
@@ -694,6 +748,11 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
 #endif
         }
         if (paused) {
+#ifdef ESP_PLATFORM
+            instance_lock();
+            permissions_sync_locked();
+            instance_unlock();
+#endif
             aster_event_t input;
             if (aster_idf_touch_event(&input) && ui_hooks.touch)
                 ui_hooks.touch(&input);
@@ -709,12 +768,15 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         event->size = sizeof(*event);
         event->version = 1;
         for (unsigned input_count = 0; input_count < ASTER_IDF_MAX_TOUCH; input_count++) {
-            if (!aster_idf_touch_event(event))
+            bool injected;
+            if (!aster_idf_app_touch_event(event, &injected))
                 break;
             event->timestamp_ms = (uint64_t)esp_timer_get_time() / 1000;
             args[0] = event_offset;
-            bool consumed = ui_hooks.touch && ui_hooks.touch(event);
-            if (!consumed)
+            /* Injected points are already in app coordinates. Never offer
+             * them to system gestures, power handling or overlay controls. */
+            bool consumed = !injected && ui_hooks.touch && ui_hooks.touch(event);
+            if (!injected && !consumed)
                 aster_idf_map_touch(event);
             if (!consumed && !call(instance, env, "aster_app_event", 1, args))
                 goto cleanup;
@@ -746,7 +808,7 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         extern bool aster_idf_network_event(aster_event_t *);
         for (unsigned due = 0; due < 8 && !exited; due++) {
             aster_event_t next;
-            if (!aster_idf_network_event(&next))
+            if (!aster_idf_has_permission(ASTER_PERM_NET) || !aster_idf_network_event(&next))
                 break;
             event = wasm_runtime_addr_app_to_native(instance, event_offset);
             memcpy(event, &next, sizeof(next));
@@ -813,7 +875,6 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
 #endif
         vTaskDelay(ticks ? ticks : 1);
     }
-    wasm_runtime_module_free(instance, event_offset);
     if (!call(instance, env, "aster_app_stop", 0, args))
         goto cleanup;
     if (!call(instance, env, "aster_app_destroy", 0, args))
@@ -824,24 +885,30 @@ cleanup:
     if (bench_rows)
         aster_bench_rows_cleanup();
 #endif
-    aster_idf_timers_cleanup();
     instance_lock();
     active_instance = NULL;
+#ifdef ESP_PLATFORM
+    permissions_end_locked();
+#endif
     instance_unlock();
+#ifdef SVC_PCM
+    vm_owner = NULL;
+    pcm_release();
+#endif
+    aster_idf_timers_cleanup();
     if (atomic_load(&stop_requested))
         result = atomic_load(&stop_reason);
 #ifdef ESP_PLATFORM
 #ifndef ASTER_IDF_HOST_TEST
-    extern void aster_idf_network_cleanup(void);
     aster_device_raster_release();
     aster_idf_network_cleanup();
     extern void aster_idf_audio_cleanup(void);
     aster_idf_audio_cleanup();
 #endif
-    aster_idf_files_cleanup();
+    aster_idf_files_revoke(ASTER_PERM_FS);
 #endif
     if (instance)
-        aster_idf_graphics_cleanup(instance);
+        aster_idf_graphics_cleanup();
     if (env)
         wasm_runtime_destroy_exec_env(env);
     if (instance)

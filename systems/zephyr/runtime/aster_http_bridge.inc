@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: MIT. Included after the network bridge helpers. */
 #if defined(CONFIG_ASTER_HTTP)
 #include "aster_http.h"
-_Static_assert(sizeof(aster_http_status_t) == 56, "HTTP ABI size");
-_Static_assert(offsetof(aster_http_status_t, received) == 40, "HTTP ABI alignment");
 _Static_assert(ASTER_HTTP_GET == ASTER_HTTP_METHOD_GET &&
                    ASTER_HTTP_CANCELLED == ASTER_HTTP_STATE_CANCELLED,
                "HTTP ABI enums");
@@ -58,80 +56,38 @@ static bool http_string(wasm_exec_env_t env, uint32_t off, uint32_t n, uint32_t 
     return true;
 }
 
-static int32_t n_http_request(wasm_exec_env_t env, uint32_t method, uint32_t u, uint32_t un,
-                              uint32_t h, uint32_t hn, uint32_t b, uint32_t bn, uint32_t timeout,
-                              uint32_t limit)
+static int32_t net_http_open(wasm_exec_env_t env, uint64_t owner, const aster_net_open_hdr_t *hdr,
+                             const aster_net_http_open_t *tail)
 {
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
     char url[ASTER_HTTP_URL_LIMIT + 1], headers[ASTER_HTTP_HEADERS_LIMIT + 1];
-    if (!http_string(env, u, un, ASTER_HTTP_URL_LIMIT, url, false) ||
-        !http_string(env, h, hn, ASTER_HTTP_HEADERS_LIMIT, headers, true) ||
-        bn > ASTER_HTTP_UPLOAD_LIMIT || (!bn && b))
+    if (hdr->flags || hdr->port ||
+        !http_string(env, hdr->target.offset, hdr->target.length, ASTER_HTTP_URL_LIMIT, url, false) ||
+        !http_string(env, tail->headers.offset, tail->headers.length, ASTER_HTTP_HEADERS_LIMIT,
+                     headers, true) ||
+        tail->body.length > ASTER_HTTP_UPLOAD_LIMIT || (!tail->body.length && tail->body.offset))
         return ASTER_EINVAL;
-    void *body = bn ? network_buf(env, b, bn) : NULL;
-    if (bn && !body)
+    void *body = tail->body.length ? network_buf(env, tail->body.offset, tail->body.length) : NULL;
+    if (tail->body.length && !body)
         return ASTER_EINVAL;
-    struct aster_http_options opts = {.method = method,
+    struct aster_http_options opts = {.method = tail->method,
                                       .url = url,
                                       .headers = headers,
-                                      .headers_length = hn,
+                                      .headers_length = tail->headers.length,
                                       .body = body,
-                                      .body_length = bn,
-                                      .timeout_ms = timeout,
-                                      .body_limit = limit};
+                                      .body_length = tail->body.length,
+                                      .timeout_ms = hdr->timeout_ms,
+                                      .body_limit = tail->body_limit};
     return http_error(aster_http_svc_start(owner, &opts), NULL);
 }
 
-static int32_t n_http_status(wasm_exec_env_t env, uint32_t handle, uint32_t off, uint32_t size)
+static int32_t net_http_read(uint64_t owner, uint32_t handle, void *p, uint32_t cap)
 {
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
-    uint8_t *p = size >= sizeof(aster_http_status_t)
-                     ? network_buf(env, off, sizeof(aster_http_status_t))
-                     : NULL;
-    if (!p)
-        return ASTER_EINVAL;
-    struct aster_http_snapshot snap;
-    rc = aster_http_svc_status(owner, handle, &snap);
-    if (rc)
-        return http_error(rc, NULL);
-    aster_http_status_t out = {.size = sizeof(out),
-                               .version = 1,
-                               .state = snap.state,
-                               .status = snap.status,
-                               .error = http_error(snap.error, &snap),
-                               .redirects = snap.redirects,
-                               .queued = snap.queued,
-                               .flags = (snap.headers_ready ? ASTER_HTTP_FLAG_HEADERS : 0) |
-                                        (snap.has_length ? ASTER_HTTP_FLAG_LENGTH : 0) |
-                                        (snap.tls ? ASTER_HTTP_FLAG_TLS : 0),
-                               .certificate_flags = http_certificate_flags(snap.tls_verify),
-                               .received = snap.received,
-                               .content_length = snap.content_length};
-    memcpy(p, &out, sizeof(out));
-    return ASTER_OK;
-}
-
-static int32_t n_http_read(wasm_exec_env_t env, uint32_t handle, uint32_t off, uint32_t cap)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
     if (!cap || cap > ASTER_HTTP_READ_LIMIT)
-        return ASTER_EINVAL;
-    void *p = network_buf(env, off, cap);
-    if (!p)
         return ASTER_EINVAL;
     /* Snapshot before read; negative terminal results need stable TLS mapping.
      * A transition between calls returns EAGAIN for a retry, never false EOF. */
     struct aster_http_snapshot snap;
-    rc = aster_http_svc_status(owner, handle, &snap);
+    int rc = aster_http_svc_status(owner, handle, &snap);
     if (rc)
         return http_error(rc, NULL);
     rc = aster_http_svc_read(owner, handle, p, cap);
@@ -140,63 +96,21 @@ static int32_t n_http_read(wasm_exec_env_t env, uint32_t handle, uint32_t off, u
     return http_error(rc, &snap);
 }
 
-static int32_t n_http_header(wasm_exec_env_t env, uint32_t handle, uint32_t name_off,
-                             uint32_t name_len, uint32_t index, uint32_t off, uint32_t cap,
-                             uint32_t required_off)
+static int32_t net_http_header(wasm_exec_env_t env, uint64_t owner, uint32_t handle,
+                               aster_net_io_t *io, void *out)
 {
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    if (rc)
-        return rc;
     char name[ASTER_HTTP_HEADERS_LIMIT + 1];
-    if (!http_string(env, name_off, name_len, ASTER_HTTP_HEADERS_LIMIT, name, false) ||
-        cap > ASTER_HTTP_READ_LIMIT || (!cap && off))
+    if (!http_string(env, io->name.offset, io->name.length, ASTER_HTTP_HEADERS_LIMIT, name, false) ||
+        io->data.length > ASTER_HTTP_READ_LIMIT || (!io->data.length && io->data.offset))
         return ASTER_EINVAL;
-    for (uint32_t i = 0; i < name_len; ++i)
+    for (uint32_t i = 0; i < io->name.length; ++i)
         if (!((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z') ||
               (name[i] >= '0' && name[i] <= '9') || strchr("!#$%&'*+-.^_`|~", name[i])))
             return ASTER_EINVAL;
-    uint8_t *required = network_buf(env, required_off, 4);
-    char *out = cap ? (char *)network_buf(env, off, cap) : NULL;
-    if (!required || (cap && !out) ||
-        (cap && (uint64_t)off < (uint64_t)required_off + 4 &&
-         (uint64_t)required_off < (uint64_t)off + cap))
-        return ASTER_EINVAL;
     size_t n = 0;
-    rc = aster_http_svc_header(owner, handle, name, index, out, cap, &n);
-    if (!rc || rc == -EMSGSIZE) {
-        uint32_t value = n;
-        memcpy(required, &value, 4);
-    }
+    int rc = aster_http_svc_header(owner, handle, name, io->aux, out, io->data.length, &n);
+    if (!rc || rc == -EMSGSIZE)
+        io->required = (uint32_t)n;
     return rc ? http_error(rc, NULL) : (int32_t)n;
 }
-
-static int32_t n_http_cancel(wasm_exec_env_t env, uint32_t h)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    return rc ? rc : http_error(aster_http_svc_cancel(owner, h), NULL);
-}
-
-static int32_t n_http_close(wasm_exec_env_t env, uint32_t h)
-{
-    uint64_t owner;
-    int32_t rc = network_gate(env, &owner);
-    return rc ? rc : http_error(aster_http_svc_close(owner, h), NULL);
-}
-#else
-#define HTTP_STUB(name, args) \
-    static int32_t name args \
-    { \
-        return ASTER_ENOTSUP; \
-    }
-HTTP_STUB(n_http_request, (wasm_exec_env_t e, uint32_t m, uint32_t u, uint32_t un, uint32_t h,
-                           uint32_t hn, uint32_t b, uint32_t bn, uint32_t t, uint32_t l))
-HTTP_STUB(n_http_status, (wasm_exec_env_t e, uint32_t h, uint32_t o, uint32_t n))
-HTTP_STUB(n_http_read, (wasm_exec_env_t e, uint32_t h, uint32_t o, uint32_t n))
-HTTP_STUB(n_http_header, (wasm_exec_env_t e, uint32_t h, uint32_t s, uint32_t sn, uint32_t i,
-                          uint32_t o, uint32_t n, uint32_t r))
-HTTP_STUB(n_http_cancel, (wasm_exec_env_t e, uint32_t h))
-HTTP_STUB(n_http_close, (wasm_exec_env_t e, uint32_t h))
-#undef HTTP_STUB
 #endif

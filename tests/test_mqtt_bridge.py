@@ -9,7 +9,7 @@ class MqttBridgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             binary = str(pathlib.Path(folder) / 'mqtt-service')
             build = subprocess.run(['cc', '-std=c11', '-D_POSIX_C_SOURCE=200809L',
-                '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined',
+                '-Wall', '-Wextra', '-Werror', '-no-pie', '-g', '-fsanitize=address,undefined',
                 *(['-DASTER_MQTT_TLS_TEST=1'] if tls else []),
                 '-I' + str(ROOT / 'tests'), '-I' + str(ROOT / 'contract/include'),
                 '-I' + str(ROOT / 'systems/zephyr/core'),
@@ -25,3 +25,6 @@ class MqttBridgeTests(unittest.TestCase):
 
     def test_guest_boundaries_and_lifecycle(self):
         self.run_transport()
+
+    def test_guest_boundaries_with_tls(self):
+        self.run_transport(tls=True)

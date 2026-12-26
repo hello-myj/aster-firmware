@@ -21,6 +21,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if CONFIG_ASTER_TOUCH_INJECTION
+#include "graphics.h"
+#endif
 static QueueHandle_t queue;
 static SemaphoreHandle_t state_lock;
 static bool busy;
@@ -310,6 +313,14 @@ int aster_idf_apps_command(int argc, char **argv)
     }
     if (argc < 3 || strcmp(argv[1], "app"))
         return ASTER_EINVAL;
+#if CONFIG_ASTER_BOARD_OSPTEK_P4
+    if (!strcmp(argv[2], "permissions") || !strcmp(argv[2], "revoke") || !strcmp(argv[2], "grant"))
+        return aster_idf_permissions_command(argc - 2, argv + 2);
+#endif
+#if CONFIG_ASTER_TOUCH_INJECTION
+    if (!strcmp(argv[2], "touch"))
+        return aster_idf_touch_command(argc - 3, argv + 3);
+#endif
     if (argc == 3 && !strcmp(argv[2], "diagnostic"))
         return launch(NULL, true);
     if (!strcmp(argv[2], "list") && argc == 3) {

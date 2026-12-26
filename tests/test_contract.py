@@ -28,7 +28,27 @@ class Contract(unittest.TestCase):
                 self.assertNotIn("build", target)
                 self.assertNotIn("overlay", target)
                 self.assertNotIn("conf", target)
-        self.assertGreater(len(json.loads(files["contract/api.json"])["signatures"]), 40)
+        api = json.loads(files["contract/api.json"])
+        self.assertEqual(api["abi"], "5.0.0")
+        imports = {"aster_" + name + "_call" for name in
+                   ("sys", "storage", "hw", "gfx", "media", "net")}
+        self.assertEqual(api["signatures"], dict.fromkeys(imports, "(iiiiii)i"))
+        self.assertEqual(set(api["domains"]), imports)
+        self.assertEqual(sorted(s for ids in api["domains"].values() for s in ids),
+                         list(range(1, 16)))
+        self.assertEqual(len(api["operations"]), 97)
+        self.assertEqual(len({op["route"] for op in api["operations"].values()}), 97)
+
+    def test_native_services_cover_the_contract(self):
+        api = json.loads(bundle_files()["contract/api.json"])
+        expected = {name: desc["argc"] for name, desc in api["operations"].items()}
+        for path in ("systems/espidf/components/aster_runtime", "systems/zephyr/runtime"):
+            files = (ROOT / path).glob("*.c")
+            source = "\n".join(f.read_text(encoding="utf-8") for f in files)
+            bindings = re.findall(r"SVC_(?:CASE|DRAW)\((\d+), (aster_\w+),", source)
+            self.assertEqual(len(bindings), len(expected), path)
+            self.assertEqual({name: int(n) for n, name in bindings}, expected, path)
+            self.assertIn("ASTER_DOMAIN_MAP(NATIVE_GATE)", source)
 
     def test_release_is_reproducible(self):
         self.assertEqual(bundle_files(), bundle_files())

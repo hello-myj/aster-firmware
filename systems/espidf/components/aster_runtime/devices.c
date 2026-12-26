@@ -101,18 +101,18 @@ static int32_t keys(wasm_exec_env_t env, uint32_t out, uint32_t max)
     return 0;
 }
 
-static NativeSymbol symbols[] = {
-    {"aster_accel_read", (void *)accel, "(ii)i", NULL},
-    {"aster_gyro_read", (void *)gyro, "(ii)i", NULL},
-    {"aster_imu_get_info", (void *)imu_info, "(ii)i", NULL},
-    {"aster_imu_read", (void *)imu_read, "(ii)i", NULL},
-    {"aster_cam_info", (void *)absent, "(ii)i", NULL},
-    {"aster_cam_read", (void *)absent, "(ii)i", NULL},
-    {"aster_input_keys_state", (void *)keys, "(ii)i", NULL},
-};
+#include "services.h"
 
-NativeSymbol *aster_idf_device_symbols(uint32_t *count)
+int32_t aster_idf_svc_devices(SVC_PARAMS)
 {
-    *count = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    switch (route) {
+    SVC_CASE(2, aster_accel_read, accel);
+    SVC_CASE(2, aster_gyro_read, gyro);
+    SVC_CASE(2, aster_imu_get_info, imu_info);
+    SVC_CASE(2, aster_imu_read, imu_read);
+    SVC_CASE(2, aster_cam_info, absent);
+    SVC_CASE(2, aster_cam_read, absent);
+    SVC_CASE(2, aster_input_keys_state, keys);
+    default: return ASTER_ENOTSUP;
+    }
 }

@@ -261,8 +261,10 @@ int aster_app_mgr_scan(void)
 		aster_pkg_read_description(jbuf, r->description);
 		aster_json_str(jbuf, "version", r->version, sizeof(r->version));
 		aster_json_str(jbuf, "entry", r->entry, sizeof(r->entry));
-		aster_json_str(jbuf, "abi_min", r->abi_min, sizeof(r->abi_min));
-		r->abi_major = r->abi_min[0] ? (uint32_t)atoi(r->abi_min) : 1;
+		char minimum[ASTER_ABI_TEXT_SIZE] = {0}, target[ASTER_ABI_TEXT_SIZE] = {0};
+		aster_json_str(jbuf, "abi_min", minimum, sizeof(minimum));
+		aster_json_str(jbuf, "abi_target", target, sizeof(target));
+		r->abi_compatible = aster_pkg_abi_allowed(ASTER_ABI_VERSION, minimum, target);
 		uint32_t v;
 		if (aster_json_u32(jbuf, "mem_initial", &v) == 0)
 			r->mem_initial = v;
@@ -285,10 +287,14 @@ int aster_app_mgr_scan(void)
 		char boards[8][40];
 		int board_count = aster_pkg_read_boards(jbuf, boards);
 		r->unsupported_board = !aster_pkg_board_allowed(boards, board_count, CONFIG_ASTER_BOARD_ID);
-		char names[8][24];
+		char names[ASTER_MAX_PERMISSIONS][24];
 		int required = aster_pkg_read_requires(jbuf, names);
 		r->required_features = aster_pkg_required_mask(names, required);
-		int pn = aster_json_str_array(jbuf, "permissions", names, 8);
+		int pn = aster_pkg_read_permissions(jbuf, names);
+		if (pn < 0) {
+			nrecs--;
+			continue;
+		}
 		r->perm_mask = aster_perm_mask(names, (uint32_t)pn);
 		if (!r->name[0]) {
 			strncpy(r->name, r->id, sizeof(r->name) - 1);
@@ -519,6 +525,10 @@ static int power_guarded_uninstall(const char *id)
 
 int aster_app_mgr_check_launch(const aster_app_rec_t *record)
 {
+	if (!record->abi_compatible) {
+		LOG_WRN("Cannot start %s: ABI mismatch, rebuild the application", record->id);
+		return ASTER_EABI;
+	}
 	if (record->unsupported_board) {
 		LOG_WRN("Cannot start %s: supported_boards excludes %s", record->id, CONFIG_ASTER_BOARD_ID);
 		return ASTER_ENOTSUP;
@@ -567,7 +577,10 @@ int aster_app_mgr_read_manifest(const char *id, aster_manifest_t *m)
 	m->supported_boards_n = (uint32_t)boards;
 	m->requires_n = (uint32_t)required;
 	m->optional_n = aster_json_str_array(jbuf, "optional", m->optional, 8);
-	m->permissions_n = aster_json_str_array(jbuf, "permissions", m->permissions, 8);
+	int permissions = aster_pkg_read_permissions(jbuf, m->permissions);
+	if (permissions < 0)
+		return ASTER_ECORRUPT;
+	m->permissions_n = (uint32_t)permissions;
 	{
 		char orient[16];
 

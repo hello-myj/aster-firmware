@@ -23,7 +23,7 @@ static int ping(int argc, char **argv)
         if (aster_sysinfo_has_feature(bit))
             caps |= 1ULL << bit;
     printf(
-        "\nPONG sd=%d product=aster target=riscv abi=%u.%u caps=%llx serial=shared transfer=packages board=%s\n",
+        "\nPONG sd=%d product=aster target=riscv abi=%u.%u caps=%llx serial=shared transfer=packages board=%s drop=crc32\n",
         aster_storage_mounted() ? 1 : 0, ASTER_ABI_MAJOR, ASTER_ABI_MINOR,
         (unsigned long long)caps, CONFIG_ASTER_BOARD_ID);
     fflush(stdout);
@@ -61,17 +61,19 @@ static void progress(void *context, unsigned phase, uint32_t done, uint32_t tota
         aster_deploy_update(phases[phase], done, total, NULL);
 }
 
-static int put(int argc, char **argv)
+static int transfer(int argc, char **argv)
 {
+    bool discard = !strcmp(argv[0], "ASTERDROP");
     /* The SDK sender waits for ACK before sending a byte. While this handler
      * runs, REPL isn't reading UART; read the driver directly so CR/LF and
      * binary NUL never pass through stdio's terminal transformations. */
-    if (argc != 4 && argc != 5) {
+    if (argc != 4 && (discard || argc != 5)) {
         reply(NULL, "ERR -22");
         return 0;
     }
     char path[192];
-    if (aster_transfer_package_path(argv[1], path, sizeof(path))) {
+    if (discard ? aster_transfer_staged_path(argv[1], path, sizeof(path))
+                : aster_transfer_package_path(argv[1], path, sizeof(path))) {
         reply(NULL, "ERR -1");
         return 0;
     }
@@ -92,6 +94,12 @@ static int put(int argc, char **argv)
     }
     if (aster_power_activity_begin()) {
         reply(NULL, "ERR -16");
+        return 0;
+    }
+    if (discard) {
+        int result = aster_transfer_discard(path, values[0], values[1]);
+        aster_power_activity_end();
+        printf("\nDROP %d\n", result);
         return 0;
     }
     aster_deploy_begin(argv[1], values[0], values[2]);
@@ -115,7 +123,11 @@ int aster_idf_transfer_register(void)
     const esp_console_cmd_t probe = {
         .command = "ASTERPING", .help = "Probe ASTERFS shared UART", .func = ping};
     const esp_console_cmd_t upload = {
-        .command = "ASTERPUT", .help = "Receive an ASTP package using ASTERFS 3", .func = put};
+        .command = "ASTERPUT", .help = "Receive an ASTP package using ASTERFS 3", .func = transfer};
+    const esp_console_cmd_t drop = {
+        .command = "ASTERDROP", .help = "Discard matching upload: path length CRC32", .func = transfer};
     esp_err_t result = esp_console_cmd_register(&probe);
-    return result == ESP_OK ? esp_console_cmd_register(&upload) : result;
+    if (result == ESP_OK)
+        result = esp_console_cmd_register(&upload);
+    return result == ESP_OK ? esp_console_cmd_register(&drop) : result;
 }

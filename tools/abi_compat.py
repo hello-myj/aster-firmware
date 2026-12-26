@@ -2,6 +2,7 @@
 """Snapshot compiler-evaluated wasm32 ABI; compare against a reviewed baseline."""
 import argparse, hashlib, json, re, subprocess, tempfile
 from pathlib import Path
+from export_contract import permission_bits, service_contract
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -123,7 +124,7 @@ def snapshot(root, clang):
             if (
                 m
                 and re.fullmatch(r'[\w\s()+*/%<>=!&|^~.,?:\-]+', m[2])
-                and not re.search(r'\b(__attribute__|extern|static|inline|void)\b', m[2])
+                and not re.search(r'\b(__attribute__|extern|static|inline|void|ASTER_SHORT|ASTER_LONG)\b', m[2])
             ):
                 probe('constant:' + m[1], m[1])
         keys = sorted(expressions)
@@ -141,14 +142,17 @@ def snapshot(root, clang):
         }
         if len(values) != len(keys):
             raise ValueError('compiler did not evaluate every ABI probe')
-    native = (root / 'systems/zephyr/runtime/aster_native.c').read_text()
-    signatures = dict(re.findall(r'\{\s*"(aster_[a-z0-9_]+)"\s*,[^,]+,\s*"([^"]+)"', native))
+    signatures, domains, operations = service_contract({
+        p.relative_to(headers.parent).as_posix(): p.read_bytes() for p in headers.rglob('*.h')
+    })
     prototypes = {
         n['name']: n['type']['qualType']
         for n in nodes.values()
         if n.get('kind') == 'FunctionDecl'
         and n.get('name', '').startswith('aster_')
-        and n['name'] in signatures
+        and (n['name'] in signatures or n['name'] in operations
+             or n['name'].startswith(('aster_pcm_', 'aster_svc_'))
+             or n['name'] in ('aster_app_exit', 'aster_time_now_ms', 'aster_log'))
     }
     libc = (
         root / 'modules/wamr/core/iwasm/libraries/libc-builtin/libc_builtin_wrapper.c'
@@ -168,6 +172,9 @@ def snapshot(root, clang):
         'target': 'wasm32-wasi',
         'imports': imports,
         'signatures': signatures,
+        'domains': domains,
+        'operations': operations,
+        'permissions': permission_bits(root),
         'prototypes': prototypes,
         'values': values,
         'fields': metadata,
@@ -181,19 +188,24 @@ def snapshot(root, clang):
 
 def compare(old, new):
     changes = []
-    for group in ['imports', 'signatures', 'prototypes', 'values', 'fields', 'package']:
-        before = old[group]
-        after = new[group]
+    for group in ['imports', 'signatures', 'domains', 'operations', 'permissions',
+                  'prototypes', 'values', 'fields', 'package']:
+        before = old.get(group, {})
+        after = new.get(group, {})
         for key in sorted(set(before) | set(after)):
             if group == 'values' and key.startswith('constant:ASTER_ABI_'):
                 continue
             if before.get(key) == after.get(key) and (key in before) == (key in after):
                 continue
             category = 'breaking'
+            if (group == 'domains' and key in before and key in after
+                    and set(before[key]) <= set(after[key])):
+                category = 'optional-addition'
             if key not in before and group != 'package':
                 category = (
                     'requires-minimum-abi'
-                    if group in ['imports', 'signatures', 'prototypes']
+                    if group in ['imports', 'signatures'] or
+                    (group == 'prototypes' and key in new['signatures'])
                     else 'optional-addition'
                 )
             changes.append(

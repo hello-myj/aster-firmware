@@ -5,7 +5,7 @@
  */
 #ifndef ASTER_IMU_H
 #define ASTER_IMU_H
-#include "types.h"
+#include "services.h"
 
 #define ASTER_IMU_ACCEL_VALID (1u << 0)
 #define ASTER_IMU_GYRO_VALID  (1u << 1)
@@ -30,12 +30,12 @@ typedef struct {
 /* V1 needs a full-size output buffer. OK, EINVAL, ENODEV (absent/not ready),
  * EIO (fetch/channel read failed). Output is written only on success.
  * info also checks that the sensor can be read. No configuration or handles. */
-ASTER_I("aster_imu_get_info") int32_t aster_imu_get_info(
-    aster_imu_info_t *out, uint32_t out_size);
+ASTER_API(7, 3, 2, int32_t, aster_imu_get_info,
+	  (aster_imu_info_t *out, uint32_t out_size), (out, out_size));
 /* One native fetch supplies all six values. Calls within min_interval_ms
  * may return the same timestamp/sequence; integrate each sequence once.
  * The function performs a short synchronous sensor read, not a background
  * stream. Axes belong to the sensor; display rotation does not remap them. */
-ASTER_I("aster_imu_read") int32_t aster_imu_read(
-    aster_imu_sample_t *out, uint32_t out_size);
+ASTER_API(7, 4, 2, int32_t, aster_imu_read,
+	  (aster_imu_sample_t *out, uint32_t out_size), (out, out_size));
 #endif

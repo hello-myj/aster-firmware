@@ -58,7 +58,7 @@ int aster_plat_audio_capture_open(aster_audio_info_t *info)
 	if (!info)
 		return -EINVAL;
 	k_mutex_lock(&sess_mu, K_FOREVER);
-	if (capture_owned || media_owned || input_stream.handle || sess.state != ASTER_AUDIO_IDLE) {
+	if (audio_reserved() || input_stream.handle || sess.state != ASTER_AUDIO_IDLE) {
 		k_mutex_unlock(&sess_mu);
 		return -EBUSY;
 	}

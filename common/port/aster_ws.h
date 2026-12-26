@@ -27,6 +27,8 @@ struct aster_ws_stats {
 };
 
 int aster_ws_svc_open(uint64_t owner, const char *url, uint32_t timeout_ms);
+int aster_ws_svc_open_headers(uint64_t owner, const char *url, uint32_t timeout_ms,
+                               const void *headers, size_t length);
 int aster_ws_svc_send(uint64_t owner, uint32_t handle, unsigned opcode, const void *data,
                       size_t length);
 int aster_ws_svc_status(uint64_t owner, uint32_t handle, struct aster_ws_snapshot *out);

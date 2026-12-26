@@ -93,10 +93,10 @@ void aster_sysinfo_get(aster_system_info_t *info)
 	}
 	if (aster_player_service_available())
 		f |= 1ull << ASTER_FEATURE_MEDIA_PLAYER;
-    f |= 1ull << ASTER_FEATURE_CLI;
-    if (aster_device_has(ASTER_DEVICE_METHOD_raster_info) &&
-        aster_device_has(ASTER_DEVICE_METHOD_raster_render))
-        f |= 1ull << ASTER_FEATURE_GRAPHICS_ACCEL;
+	f |= 1ull << ASTER_FEATURE_CLI;
+	if (aster_device_has(ASTER_DEVICE_METHOD_raster_info) &&
+	    aster_device_has(ASTER_DEVICE_METHOD_raster_render))
+		f |= 1ull << ASTER_FEATURE_GRAPHICS_ACCEL;
 	info->feature_flags = f;
 }
 

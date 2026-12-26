@@ -20,17 +20,17 @@ class RuntimeFaults(unittest.TestCase):
 #define LOG_DBG(...) snprintf(message,sizeof(message),__VA_ARGS__)
 #define LOG_ERR(...) snprintf(message,sizeof(message),__VA_ARGS__)
 typedef struct {uint32_t type;} aster_event_t;
-typedef struct {char id[64];void *exec_env,*module_inst,*f_init,*f_start,*f_event,*f_stop,*f_destroy,*f_pause;bool exit_clean,crashed,quit;} aster_app_ctx_t;
-static char exception[128],message[256];static bool ok=true;static int late,arms,ends,freed,phase;
-static aster_event_t ev_buf;
+typedef struct {char id[64];void *exec_env,*module_inst,*f_init,*f_start,*f_event,*f_stop,*f_destroy,*f_pause;uint32_t event_offset;bool exit_clean,crashed,quit;} aster_app_ctx_t;
+static char exception[128],message[256];static bool ok=true;static int late,arms,ends,allocs,phase,maps;
+static aster_event_t ev_buf[2];
 ''' +header+r'''
 void aster_watchdog_begin(const char *id,enum aster_callback_phase p){assert(*id);arms++;phase=p;}
 int aster_watchdog_end(void){ends++;return late;}
 static bool wasm_runtime_call_wasm(void *env,void *func,uint32_t n,uint32_t *args){(void)env;(void)func;(void)n;args[0]=42;return ok;}
 static const char *wasm_runtime_get_exception(void *inst){(void)inst;return exception;}
 static void wasm_runtime_clear_exception(void *inst){(void)inst;exception[0]=0;}
-static uint32_t wasm_runtime_module_malloc(void *inst,size_t n,void **out){(void)inst;assert(n==sizeof(ev_buf));*out=&ev_buf;return 16;}
-static void wasm_runtime_module_free(void *inst,uint32_t off){(void)inst;assert(off==16);freed++;}
+static uint32_t aster_guest_event_slot(void *inst){(void)inst;assert(arms==ends+1);return ++allocs==1 ? 16 : 0;}
+static void *wasm_runtime_addr_app_to_native(void *inst,uint32_t off){(void)inst;assert(off==16);return &ev_buf[maps++];}
 ''' +call+event+r'''
 int main(void){
  aster_app_ctx_t c={.id="test.p0.fault",.f_init=(void*)1,.f_event=(void*)2,.f_stop=(void*)3};uint32_t ret=0;
@@ -39,8 +39,12 @@ int main(void){
  assert(strstr(message,"unreachable")&&!exception[0]&&arms==ends);
  c.crashed=c.quit=false;c.exit_clean=true;strcpy(exception,"terminated by user");
  assert(call_fn(&c,c.f_init,0,NULL)<0&&!c.crashed);
- c.exit_clean=false;strcpy(exception,"out of bounds memory access");aster_event_t e={1};deliver_event(&c,&e);
- assert(c.crashed&&c.quit&&freed==1&&strstr(message,"out of bounds memory access")&&arms==ends);
+ ok=true;c.exit_clean=false;aster_event_t e={1};deliver_event(&c,&e);
+ assert(!c.crashed&&allocs==1&&maps==1&&ev_buf[0].type==1&&arms==ends);
+ ok=false;strcpy(exception,"out of bounds memory access");e.type=2;deliver_event(&c,&e);
+ assert(c.crashed&&c.quit&&allocs==1&&maps==2&&ev_buf[1].type==2&&strstr(message,"out of bounds memory access")&&arms==ends);
+ c.event_offset=0;c.crashed=c.quit=false;deliver_event(&c,&e);
+ assert(c.crashed&&c.quit&&allocs==2&&maps==2&&arms==ends);
  ok=true;late=1;c.crashed=c.quit=false;
  assert(call_fn(&c,c.f_stop,0,NULL)==-8&&c.crashed&&c.quit&&arms==ends);
  return 0;

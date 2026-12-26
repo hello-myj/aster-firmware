@@ -94,6 +94,10 @@ static int ws_recv(struct ws_client *c, void *p, size_t n)
 
 static void ws_fault(struct ws_client *c, int error)
 {
+    if (c->pub.state < ASTER_WS_READY) {
+        memset(c->assembly, 0, c->assembly_length);
+        memset(c->output, 0, c->output_length);
+    }
     c->pub.error = error;
     c->pub.state = c->cancel ? ASTER_WS_CANCELLED : ASTER_WS_FAILED;
     c->control_length = 0;
@@ -120,6 +124,8 @@ static int ws_flush(struct ws_client *c)
     c->output_offset += rc;
     if (c->output_offset != c->output_length)
         return -EAGAIN;
+    if (c->pub.state == ASTER_WS_UPGRADE)
+        memset(c->output, 0, c->output_length);
     c->output_offset = c->output_length = 0;
     if (c->sending_message) {
         c->sending_message = false;
@@ -305,6 +311,20 @@ static void ws_process(struct ws_client *c)
             ws_fault(c, rc);
             return;
         }
+        /* No fragments can arrive before the handshake. Reuse the assembly
+         * buffer until now rather than reserving another per-client slab. */
+        if (c->assembly_length) {
+            size_t n = c->assembly_length;
+            if (rc < 2 || (size_t)rc + n > sizeof(c->output)) {
+                ws_fault(c, -EMSGSIZE);
+                return;
+            }
+            memcpy(c->output + rc - 2, c->assembly, n);
+            memset(c->assembly, 0, n);
+            c->assembly_length = 0;
+            rc += (int)n;
+            memcpy(c->output + rc - 2, "\r\n", 2);
+        }
         c->output_length = rc;
         c->output_at = now;
         c->upgraded = true;
@@ -429,6 +449,10 @@ bool aster_ws_svc_tick(void)
         if (ws_client->closing) {
             if (ws_dispose(ws_client)) {
                 uint32_t tls_ms = ws_client->tls_ms, ttfb_ms = ws_client->ttfb_ms;
+                if (ws_client->pub.state < ASTER_WS_READY) {
+                    memset(ws_client->assembly, 0, ws_client->assembly_length);
+                    memset(ws_client->output, 0, ws_client->output_length);
+                }
                 aster_psram_free(ws_client);
                 ws_client = NULL;
                 aster_net_diag_sample(0, 0, tls_ms);
@@ -455,12 +479,21 @@ bool aster_ws_svc_tick(void)
 
 int aster_ws_svc_open(uint64_t owner, const char *url, uint32_t timeout)
 {
+    return aster_ws_svc_open_headers(owner, url, timeout, NULL, 0);
+}
+
+int aster_ws_svc_open_headers(uint64_t owner, const char *url, uint32_t timeout,
+                               const void *headers, size_t length)
+{
     if (!owner || owner > INT64_MAX || timeout < 100 || timeout > 30000)
         return -EINVAL;
     struct aster_http_url parsed;
     int rc = aster_ws_url_parse(url, &parsed);
     if (rc)
         return rc;
+    if (length > ASTER_WS_EXTRA_MAX || (headers != NULL) != (length != 0) ||
+        (length && !parsed.tls))
+        return -EINVAL;
 #if !defined(CONFIG_ASTER_HTTP_TLS)
     if (parsed.tls)
         return -ENOTSUP;
@@ -486,10 +519,21 @@ int aster_ws_svc_open(uint64_t owner, const char *url, uint32_t timeout)
     memset(c, 0, sizeof(*c));
     c->owner = owner;
     c->url = parsed;
+    if (length) {
+        memcpy(c->assembly, headers, length);
+        if (!aster_ws_headers_valid(c->assembly, length)) {
+            memset(c->assembly, 0, length);
+            aster_psram_free(c);
+            rc = -EINVAL;
+            goto done;
+        }
+        c->assembly_length = length;
+    }
     c->transport_owner = UINT64_C(0xa000000000000000) | ++ws_generation;
     if (parsed.tls) {
         rc = aster_http_svc_tls_acquire(&c->ca, &c->ca_length);
         if (rc) {
+            memset(c->assembly, 0, length);
             aster_psram_free(c);
             goto done;
         }

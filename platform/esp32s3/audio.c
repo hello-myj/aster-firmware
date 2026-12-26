@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 #ifdef ASTER_SYSTEM_ESP_IDF
+#include "sdkconfig.h"
 #include "audio_port.h"
 #define I2S_DIR_TX ASTER_I2S_TX
 #define I2S_DIR_RX ASTER_I2S_RX
@@ -67,6 +68,13 @@ BUILD_ASSERT(DT_HAS_CHOSEN(aster_audio_i2s), "select aster,audio-i2s in the boar
 static const struct device *i2s_dev;
 #include <stdatomic.h>
 static atomic_bool capture_owned;
+#ifdef CONFIG_ASTER_BOARD_OSPTEK_P4
+static atomic_bool pcm_owned, pcm_cancel;
+static void pcm_worker(void);
+#else
+#define pcm_owned false
+#define pcm_blocks_effects() false
+#endif
 #ifdef ASTER_I2S_MEDIA_PCM
 static atomic_bool media_owned;
 #else
@@ -251,7 +259,7 @@ static int i2s_apply(enum i2s_dir dir, struct k_mem_slab *slab)
 	        .frame_clk_freq = dir == I2S_DIR_TX ? output_rate : CONFIG_ASTER_AUDIO_RATE,
 	        .mem_slab = slab,
 	        .block_size = dir == I2S_DIR_TX ? output_block : AUDIO_BLOCK,
-	        .timeout = AUDIO_TIMEOUT,
+	        .timeout = pcm_owned ? 50 : AUDIO_TIMEOUT,
 	};
 	int err = i2s_configure(i2s_dev, dir, &cfg);
 	if (err) {
@@ -265,7 +273,8 @@ static int i2s_setup_rate(enum i2s_dir dir, uint32_t rate)
 	if (active_dir)
 		i2s_shutdown();
 	output_rate = rate;
-	output_block = audio_rate_block(rate);
+	/* Live PCM feeds a single 128-frame ES8311 DMA descriptor at a time. */
+	output_block = pcm_owned ? AUDIO_BLOCK : audio_rate_block(rate);
 	int err = aster_audio_codec.set_rate ? aster_audio_codec.set_rate(rate) : 0;
 	if (err)
 		return err;
@@ -282,8 +291,7 @@ static int i2s_setup(enum i2s_dir dir)
 	return i2s_setup_rate(dir, CONFIG_ASTER_AUDIO_RATE);
 }
 
-/* START only after two blocks are queued: one is pulled into DMA, the
- * other covers the ~8 ms block time so the first decode cannot underrun. */
+/* Prime ~16 ms before START. PCM uses six short blocks for the same duration. */
 static int i2s_kick(bool *started, bool force)
 {
 	int err;
@@ -291,7 +299,7 @@ static int i2s_kick(bool *started, bool force)
 	if (*started) {
 		return 0;
 	}
-	if (!force && i2s_queued < 2) {
+	if (!force && i2s_queued < (pcm_owned ? AUDIO_NBLOCKS : 2)) {
 		return 0;
 	}
 	if (i2s_queued < 1) {
@@ -311,6 +319,15 @@ static int i2s_submit(void *blk, bool *started)
 	/* Mix every active effect with the background before saturating once.
 	 * Separate voices let a movement cue finish underneath an eat cue. */
 	k_mutex_lock(&effect_mu, K_FOREVER);
+#ifdef CONFIG_ASTER_BOARD_OSPTEK_P4
+	/* A close/reopen can replace all voices after the TX block was built.
+	 * Check cancellation under the same lock as the voice replacement. */
+	if (pcm_owned && pcm_cancel) {
+		k_mutex_unlock(&effect_mu);
+		k_mem_slab_free(&tx_slab, blk);
+		return -ECANCELED;
+	}
+#endif
 	int16_t *dst = blk;
 	uint32_t peak = 0;
 	for (size_t i = 0; i < output_block / ASTER_PLAT_AUDIO_FRAME; ++i) {
@@ -392,6 +409,11 @@ static int tx_silence(void)
 	return err;
 }
 
+static bool audio_reserved(void)
+{
+	return capture_owned || media_owned || pcm_owned;
+}
+
 static bool sess_busy(void)
 {
 	bool busy;
@@ -406,7 +428,7 @@ static bool sess_busy(void)
 int aster_i2s_media_acquire(uint32_t rate)
 {
 	k_mutex_lock(&sess_mu, K_FOREVER);
-	if (capture_owned || media_owned || input_stream.handle ||
+	if (audio_reserved() || input_stream.handle ||
 	    (sess.state != ASTER_AUDIO_IDLE && !sess.effect_only)) {
 		k_mutex_unlock(&sess_mu);
 		return -EBUSY;
@@ -1098,6 +1120,13 @@ static void player_loop(void *a, void *b, void *c)
 		k_mutex_unlock(&play_life);
 
 		k_mutex_lock(&sess_mu, K_FOREVER);
+#ifdef CONFIG_ASTER_BOARD_OSPTEK_P4
+		if (pcm_owned) {
+			k_mutex_unlock(&sess_mu);
+			pcm_worker();
+			continue;
+		}
+#endif
 		uint8_t *buf = sess.buf;
 		size_t size = sess.size;
 		bool from_file = sess.from_file;
@@ -1426,6 +1455,10 @@ static int wake_player(void)
 	return 0;
 }
 
+#ifdef CONFIG_ASTER_BOARD_OSPTEK_P4
+#include "audio_pcm.inc"
+#endif
+
 static int play_blocks(const uint8_t *pcm, size_t size)
 {
 	int err = aster_audio_codec.enable(g_vol);
@@ -1657,11 +1690,11 @@ int aster_plat_audio_play(const uint8_t *pcm, size_t size)
 	if (!mp3 && (size % ASTER_PLAT_AUDIO_FRAME) != 0) {
 		return -EINVAL;
 	}
-	if (sess_busy()) {
+	if (pcm_owned || sess_busy()) {
 		return -EBUSY;
 	}
 	k_mutex_lock(&audio_lock, K_FOREVER);
-	int err = (capture_owned || media_owned) ? -EBUSY : codecs_init();
+	int err = audio_reserved() ? -EBUSY : codecs_init();
 	if (err) {
 		k_mutex_unlock(&audio_lock);
 		return err;
@@ -1678,11 +1711,11 @@ int aster_plat_audio_record(uint8_t *pcm, size_t size)
 	if (!pcm || size == 0 || (size % ASTER_PLAT_AUDIO_FRAME) != 0) {
 		return -EINVAL;
 	}
-	if (sess_busy()) {
+	if (pcm_owned || sess_busy()) {
 		return -EBUSY;
 	}
 	k_mutex_lock(&audio_lock, K_FOREVER);
-	int err = (capture_owned || media_owned) ? -EBUSY : codecs_init();
+	int err = audio_reserved() ? -EBUSY : codecs_init();
 	if (err) {
 		k_mutex_unlock(&audio_lock);
 		return err;
@@ -1703,12 +1736,12 @@ int aster_plat_audio_beep(uint32_t duration_ms, uint32_t hz)
 	if (hz > 4000) {
 		hz = 4000;
 	}
-	if (sess_busy()) {
+	if (pcm_owned || sess_busy()) {
 		return -EBUSY;
 	}
 
 	k_mutex_lock(&audio_lock, K_FOREVER);
-	int err = (capture_owned || media_owned) ? -EBUSY : codecs_init();
+	int err = audio_reserved() ? -EBUSY : codecs_init();
 	if (err) {
 		k_mutex_unlock(&audio_lock);
 		return err;
@@ -1944,6 +1977,12 @@ int aster_plat_audio_ui_play(const int16_t *pcm, size_t frames, unsigned gain, u
 		return -EAGAIN;
 	if (k_mutex_lock(&sess_mu, K_NO_WAIT))
 		return -EAGAIN;
+#ifdef CONFIG_ASTER_BOARD_OSPTEK_P4
+	if (pcm_blocks_effects()) {
+		k_mutex_unlock(&sess_mu);
+		return -EAGAIN;
+	}
+#endif
 	if (capture_owned || media_owned || sess.effect_closing || sess.stop || sess.state == ASTER_AUDIO_PAUSED ||
 	    k_mutex_lock(&effect_mu, K_NO_WAIT)) {
 		k_mutex_unlock(&sess_mu);
@@ -1961,6 +2000,12 @@ int aster_plat_audio_ui_play(const int16_t *pcm, size_t frames, unsigned gain, u
 	ui_voice.gain = gain;
 	ui_voice.priority = priority;
 	k_mutex_unlock(&effect_mu);
+#ifdef CONFIG_ASTER_BOARD_OSPTEK_P4
+	if (pcm_owned) {
+		k_mutex_unlock(&sess_mu);
+		return 0;
+	}
+#endif
 	if (sess.state == ASTER_AUDIO_IDLE) {
 		sess.effect_only = true;
 		sess.size = 1;
@@ -2061,7 +2106,7 @@ int aster_plat_audio_effect_play_ex(uint32_t handle, const aster_audio_effect_pl
 
 retry:
 	k_mutex_lock(&sess_mu, K_FOREVER);
-	if (capture_owned || media_owned) {
+	if (capture_owned || media_owned || pcm_blocks_effects()) {
 		k_mutex_unlock(&sess_mu);
 		return -EBUSY;
 	}
@@ -2090,7 +2135,7 @@ retry:
 		return start_err;
 	}
 	k_mutex_unlock(&effect_mu);
-	if (sess.state == ASTER_AUDIO_IDLE) {
+	if (!pcm_owned && sess.state == ASTER_AUDIO_IDLE) {
 		sess.effect_only = true;
 		sess.size = 1; /* worker needs a live session, PCM comes from effect slot */
 		sess.off = 0;
@@ -2299,7 +2344,7 @@ static bool path_looks_mp3(const char *path)
 int aster_plat_audio_start_path(const char *path)
 {
 	k_mutex_lock(&sess_mu, K_FOREVER);
-	bool stream_owned = capture_owned || media_owned || input_stream.handle != 0;
+	bool stream_owned = audio_reserved() || input_stream.handle != 0;
 	k_mutex_unlock(&sess_mu);
 	if (stream_owned)
 		return -EBUSY;
@@ -2327,7 +2372,7 @@ int aster_plat_audio_start_path(const char *path)
 	}
 
 	k_mutex_lock(&sess_mu, K_FOREVER);
-	if (capture_owned || media_owned) {
+	if (audio_reserved()) {
 		file_abort();
 		k_mutex_unlock(&sess_mu);
 		aster_psram_free(win);
@@ -2440,7 +2485,7 @@ int aster_plat_audio_stream_open(uint32_t codec)
 		return -ENOTSUP;
 	if (k_mutex_lock(&sess_mu, K_NO_WAIT))
 		return -EAGAIN;
-	if (capture_owned || media_owned || input_stream.handle || sess.state != ASTER_AUDIO_IDLE) {
+	if (audio_reserved() || input_stream.handle || sess.state != ASTER_AUDIO_IDLE) {
 		k_mutex_unlock(&sess_mu);
 		return -EBUSY;
 	}

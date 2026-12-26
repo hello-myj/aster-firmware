@@ -380,11 +380,11 @@ int aster_storage_sandbox(char *out, size_t n, const char *id, const char *app_p
 		}
 		return 0;
 	}
-	if (strncmp(app_path, "/data", 5) == 0) {
+	if (!strncmp(app_path, "/data", 5) && (!app_path[5] || app_path[5] == '/')) {
 		sub = "/data";
-	} else if (strncmp(app_path, "/cache", 6) == 0) {
+	} else if (!strncmp(app_path, "/cache", 6) && (!app_path[6] || app_path[6] == '/')) {
 		sub = "/cache";
-	} else if (strncmp(app_path, "/assets", 7) == 0) {
+	} else if (!strncmp(app_path, "/assets", 7) && (!app_path[7] || app_path[7] == '/')) {
 		sub = "/assets";
 	} else {
 		return -EINVAL;
@@ -403,6 +403,5 @@ int aster_storage_sandbox(char *out, size_t n, const char *id, const char *app_p
 	if (w < 0 || (size_t)w >= n) {
 		return -ENAMETOOLONG;
 	}
-	/* create the leaf dir's parents on demand */
 	return 0;
 }

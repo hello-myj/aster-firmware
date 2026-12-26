@@ -1,9 +1,8 @@
 # Aster Firmware
 
-4.7.0 提供鱼鹰光电 P4C5（v3.x）、立创 ESP32-S3 实战派和 FAKE POD NANO PRO 的可烧录镜像。空卡可联网初始化，也可在电脑复制离线包。[固件与附件](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v4.7.0) · [离线 SD 卡说明](docs/offline-sd.zh-CN.md)
+当前 ABI 为 5.0.0。此开发分支使用系统、存储、硬件、图形、音视频和网络六个 WASM 入口。SDK 保留类型化的 C API。应用按 CPU 架构重编，固件按开发板构建。详见[服务协议、权限和验证方法](docs/service-abi.zh-CN.md)。
 
-
-Aster 提供 Launcher、首次联网设置、应用安装和 WAMR AOT 运行时。当前 ABI 为 4.7.0。设备固件按开发板构建，应用按 CPU 架构构建。
+**迁移提示**　此分支尚未发布。现有 4.x 安装包须用配套 SDK 重新编译和安装。旧版商城及离线卡包不适用于此构建，切换前保存原设备镜像和应用数据。
 
 ## 选择开发板
 
@@ -11,6 +10,12 @@ Aster 提供 Launcher、首次联网设置、应用安装和 WAMR AOT 运行时�
 - **鱼鹰光电 P4C5**。ESP-IDF 6.0，ST7102 480×480，外接 C5 提供 Wi-Fi。应用目标 `riscv`，设备标识 `osptek-p4-st7102`。[接线、构建与烧录](boards/osptek_p4/README.md)
 - **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。板上可使用本地播放器、经典蓝牙音频和 USB 读卡器。[板级说明](boards/fakepod_s31/README.md)
 - **微雪 ESP32-S3-Touch-LCD-3.5B**。Zephyr 实验性配置，应用目标 `xtensa`。使用 `boards/waveshare_35b/selection.conf` 单独构建。[板级说明](boards/waveshare_35b/README.md)
+
+## 开发与验证
+
+- [服务 ABI 5.0 设计](docs/service-abi.zh-CN.md)记录六个入口、服务协商、资源句柄和实时 PCM 的工作方式。
+- [回调与异常回收](docs/runtime-recovery.md)区分 P4C5 和 Zephyr 的中断策略。
+- [运行期权限](docs/runtime-permissions.zh-CN.md)和[触摸注入](docs/touch-injection.zh-CN.md)提供串口回归入口。触摸注入只在启用调试选项的镜像中开放。
 
 ## 触摸校准
 
@@ -54,7 +59,7 @@ aster sys info
 
 下拉快捷设置进入 Wi-Fi 或个人热点。热点地址为 `192.168.4.1/24`，DHCP 从 `192.168.4.10` 起，不提供 NAT。
 
-## ABI 4.7 图形加速与应用命令
+## 图形加速与应用命令
 
 鱼鹰 P4C5 的 RGB565 光栅后端可并行绘制两个独立条带。APP 查询 `ASTER_FEATURE_GRAPHICS_ACCEL` 和后端限制，按设备能力选择双条带、单条带或软件绘制。应用负责场景更新、投影和裁剪，结果通过 surface 接口显示。[板级适配](docs/platform-adapter-api.md#可选-rgb565-光栅加速) · [3D 基准测试](https://github.com/hello-myj/aster-apps/tree/main/GraphicsBench)
 
@@ -62,7 +67,7 @@ aster sys info
 
 ## 网络
 
-默认随 Wi-Fi 启用。APP 使用六个导入：`aster_net_info`、`aster_net_open`、`aster_net_io`、`aster_net_status`、`aster_net_cancel`、`aster_net_close`。设备 shell 仍用 `aster net` 做诊断。
+网络通信和 Wi-Fi 配置都通过 `env.aster_net_call`，权限分别为 `net` 和 `wifi`。SDK 提供连接、收发、状态、取消和关闭函数。设备 shell 可用 `aster net` 做诊断。
 
 - [TCP/UDP](docs/network-transport-cli.zh-CN.md)
 - [HTTP/HTTPS](docs/network-http-cli.zh-CN.md)

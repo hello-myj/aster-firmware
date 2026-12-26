@@ -105,6 +105,10 @@ static uint32_t touch_capacity(void)
     return io.touch_frame ? io.max_touch_points : (io.touch ? 1 : 0);
 }
 
+#if CONFIG_ASTER_TOUCH_INJECTION
+#include "touch_injection.inc"
+#endif
+
 uint32_t aster_idf_touch_capacity(void)
 {
     return touch_capacity();
@@ -117,11 +121,18 @@ uint32_t aster_idf_touch_mask(void)
 
 bool aster_idf_touch_pending(void)
 {
+#if CONFIG_ASTER_TOUCH_INJECTION
+    if (injected_more)
+        return true;
+#endif
     return touch_next < touch_count;
 }
 
 void aster_idf_graphics_reset_touch(void)
 {
+#if CONFIG_ASTER_TOUCH_INJECTION
+    injection_reset();
+#endif
     contact_mask = delivered_mask = touch_next = touch_count = 0;
     memset(contacts, 0, sizeof(contacts));
     memset(actions, 0, sizeof(actions));
@@ -509,7 +520,7 @@ static int32_t input_info(wasm_exec_env_t env, uint32_t off, uint32_t bytes)
     return ASTER_OK;
 }
 
-bool aster_idf_touch_event(aster_event_t *event)
+static bool poll_touch(void)
 {
     if (!has_touch())
         return false;
@@ -552,6 +563,23 @@ bool aster_idf_touch_event(aster_event_t *event)
         if (!touch_count)
             return false;
     }
+    return true;
+}
+
+bool aster_idf_app_touch_event(aster_event_t *event, bool *injected)
+{
+    bool physical = poll_touch();
+    if (injected) {
+        *injected = false;
+#if CONFIG_ASTER_TOUCH_INJECTION
+        if (injection_next(event, physical || contact_mask || aster_idf_app_glass_frozen())) {
+            *injected = true;
+            return true;
+        }
+#endif
+    }
+    if (!physical)
+        return false;
     *event = touch_queue[touch_next++];
 #if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
     aster_touch_cal_map(io.width, io.height, &event->u.touch.x, &event->u.touch.y, false);
@@ -560,15 +588,32 @@ bool aster_idf_touch_event(aster_event_t *event)
     return true;
 }
 
+bool aster_idf_touch_event(aster_event_t *event)
+{
+    /* Launcher, installer and paused applications see only hardware. */
+    return aster_idf_app_touch_event(event, NULL);
+}
+
 static int32_t touch(wasm_exec_env_t env, uint32_t off, uint32_t max)
 {
-    if (!has_touch() || !max || !contact_mask)
+    uint32_t mask = contact_mask;
+#if CONFIG_ASTER_TOUCH_INJECTION
+    if (injected_snapshot)
+        mask = injection.active;
+#endif
+    if (!has_touch() || !max || !mask)
         return 0;
     aster_touch_point_t values[ASTER_IDF_MAX_TOUCH];
     unsigned count = 0;
     for (unsigned slot = 0; slot < touch_capacity() && count < max; slot++) {
-        if (!(contact_mask & (1u << slot)))
+        if (!(mask & (1u << slot)))
             continue;
+#if CONFIG_ASTER_TOUCH_INJECTION
+        if (injected_snapshot) {
+            values[count++] = injection.points[slot];
+            continue;
+        }
+#endif
         aster_event_t event = {0};
         event.u.touch.x = contacts[slot].x;
         event.u.touch.y = contacts[slot].y;
@@ -585,13 +630,13 @@ static int32_t touch(wasm_exec_env_t env, uint32_t off, uint32_t max)
     return count;
 }
 
-void aster_idf_graphics_cleanup(wasm_module_inst_t instance)
+void aster_idf_graphics_cleanup(void)
 {
 #ifdef ESP_PLATFORM
     aster_frame_release_cache(&frame, aster_psram_free);
 #endif
-    if (surface.handle)
-        wasm_runtime_module_free(instance, surface.allocation);
+    /* VM teardown reclaims all guest memory. Never enter guest free()
+     * after a trap, a stop request or a callback deadline. */
     free(scaled_pixels);
     scaled_pixels = NULL;
     memset(&surface, 0, sizeof(surface));
@@ -669,7 +714,10 @@ static int32_t frame_control(wasm_exec_env_t env, uint32_t handle, uint32_t off,
     if (c.action == ASTER_GFX_FRAME_QUERY) {
         if (c.frame_id)
             return ASTER_EINVAL;
-        out->flags = ASTER_GFX_FRAME_SUPPORTED | ASTER_GFX_FRAME_CLIP_SUPPORTED;
+        (void)aster_font_sd_repaint_pending();
+        out->flags = ASTER_GFX_FRAME_SUPPORTED | ASTER_GFX_FRAME_CLIP_SUPPORTED |
+                     ASTER_GFX_FRAME_FONT_EPOCH_SUPPORTED;
+        out->frame_id = aster_font_sd_generation();
         return 0;
     }
     if (c.action == ASTER_GFX_FRAME_BEGIN) {
@@ -680,7 +728,7 @@ static int32_t frame_control(wasm_exec_env_t env, uint32_t handle, uint32_t off,
         const uint8_t *base = guest(INST, surface.pixels, surface.width * surface.height * 2);
         int e = aster_frame_start_bounded(&frame, handle, surface.width, surface.height, false,
                                           base, surface.width, frame_now(), aster_psram_alloc,
-                                          aster_psram_free, 480u * 480u);
+                                          aster_psram_free, ASTER_GFX_FRAME_MAX_PIXELS);
         if (!e)
             out->frame_id = frame.id;
         return e;
@@ -868,25 +916,33 @@ static int32_t bmp_free(wasm_exec_env_t env, uint32_t handle)
 }
 #endif
 
-static NativeSymbol symbols[] = {
-#ifdef ESP_PLATFORM
-    {"aster_gfx_exec", (void *)gfx_exec, "(iiiiiiiii)i", NULL},
-    {"aster_gfx_text_w", (void *)text_width, "(iii)i", NULL},
-    {"aster_gfx_fonts_pending", (void *)fonts_pending, "()i", NULL},
-    {"aster_gfx_bmp_load", (void *)bmp_load, "(iiiiiii)i", NULL},
-    {"aster_gfx_bmp_free", (void *)bmp_free, "(i)i", NULL},
-#endif
-    {"aster_display_get_info", (void *)display_info, "(iii)i", NULL},
-    {"aster_surface_create", (void *)create, "(iii)i", NULL},
-    {"aster_surface_destroy", (void *)destroy, "(i)i", NULL},
-    {"aster_surface_acquire", (void *)acquire, "(iii)i", NULL},
-    {"aster_surface_present", (void *)present, "(i)i", NULL},
-    {"aster_surface_flush", (void *)flush, "(iiiiiii)i", NULL},
-    {"aster_input_get_info", (void *)input_info, "(ii)i", NULL},
-    {"aster_input_touch", (void *)touch, "(ii)i", NULL},
-};
-NativeSymbol *aster_idf_graphics_symbols(uint32_t *count)
+#include "services.h"
+
+static int32_t display_count(wasm_exec_env_t env)
 {
-    *count = sizeof(symbols) / sizeof(symbols[0]);
-    return symbols;
+    (void)env;
+    return aster_idf_display_count();
+}
+
+int32_t aster_idf_svc_graphics(SVC_PARAMS)
+{
+    switch (route) {
+#ifdef ESP_PLATFORM
+    SVC_DRAW(9, aster_gfx_exec, gfx_exec);
+    SVC_CASE(3, aster_gfx_text_w, text_width);
+    SVC_CASE(0, aster_gfx_fonts_pending, fonts_pending);
+    SVC_DRAW(7, aster_gfx_bmp_load, bmp_load);
+    SVC_CASE(1, aster_gfx_bmp_free, bmp_free);
+#endif
+    SVC_CASE(0, aster_display_count, display_count);
+    SVC_CASE(3, aster_display_get_info, display_info);
+    SVC_CASE(3, aster_surface_create, create);
+    SVC_CASE(1, aster_surface_destroy, destroy);
+    SVC_CASE(3, aster_surface_acquire, acquire);
+    SVC_CASE(1, aster_surface_present, present);
+    SVC_DRAW(7, aster_surface_flush, flush);
+    SVC_CASE(2, aster_input_get_info, input_info);
+    SVC_CASE(2, aster_input_touch, touch);
+    default: return ASTER_ENOTSUP;
+    }
 }

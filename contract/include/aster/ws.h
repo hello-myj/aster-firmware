@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * ABI 3.12: bounded asynchronous RFC 6455 WebSocket/WSS client.
+ * Bounded asynchronous RFC 6455 WebSocket/WSS client.
  * Permission "net"; feature "websocket"; wss:// additionally requires the
  * "tls" feature and the device trust store. No raw frame or listener API.
  */
@@ -7,6 +7,7 @@
 #define ASTER_WS_H
 #include "types.h"
 #define ASTER_WS_URL_LIMIT 1024u
+#define ASTER_WS_HEADERS_LIMIT 768u
 #define ASTER_WS_MESSAGE_LIMIT 4096u
 #define ASTER_WS_OPCODE_TEXT 1u
 #define ASTER_WS_OPCODE_BINARY 2u
@@ -52,6 +53,12 @@ typedef struct {
  */
 int32_t aster_ws_connect(
     const char *url, uint32_t url_length, uint32_t timeout_ms);
+/* WSS only. One to four CRLF-terminated ASCII lines, no final empty line.
+ * Allowed once each: Authorization, Device-Id, Client-Id, Protocol-Version.
+ * The host validates and copies them synchronously, never into the URL. */
+int32_t aster_ws_connect_with_headers(const char *url, uint32_t url_length,
+                                      const char *headers, uint32_t headers_length,
+                                      uint32_t timeout_ms);
 /* status/recv: output size must be >= sizeof(struct), tail untouched,
  * unaligned output allowed. EAGAIN on lock contention only. */
 int32_t aster_ws_status(
