@@ -14,6 +14,9 @@
 #include <errno.h>
 #include <math.h>
 #include <string.h>
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+#include "sdkconfig.h"
+#endif
 
 #include "pp_gfx.h"
 #include "gfx_shapes.h" /* aster_gfx_same_point: degenerate-edge test */
@@ -25,7 +28,7 @@
 /* The scanline nodes and tile coverage are CPU-only scratch. Put them in the
  * board's PSRAM BSS pool so DMA-capable internal DRAM stays available to the
  * display and audio paths. Keep the host preview on ordinary host BSS. */
-#if defined(__ZEPHYR__)
+#if defined(__ZEPHYR__) || defined(CONFIG_ASTER_P4_PATH_WORK_PSRAM)
 #define PP_WORK_BUFFER_ATTR __attribute__((section(".ext_ram.bss.pp_gfx_work"), aligned(32)))
 #endif
 

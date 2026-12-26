@@ -14,7 +14,7 @@
 #include <string.h>
 
 enum { SHOT_IDLE, SHOT_RESERVED, SHOT_PENDING, SHOT_COPYING, SHOT_READY };
-enum { SHOT_CURRENT = -1, SHOT_HOME, SHOT_APPS };
+enum { SHOT_CURRENT = -1 };
 static atomic_int state;
 static struct {
     uint8_t *pixels;
@@ -70,12 +70,8 @@ static void emit_console(void *context, const char *line)
 
 int aster_idf_screenshot_command(const char *page)
 {
-    int target = SHOT_CURRENT;
-    if (page && !strcmp(page, "home"))
-        target = SHOT_HOME;
-    else if (page && !strcmp(page, "apps"))
-        target = SHOT_APPS;
-    else if (page) {
+    int target = page ? aster_launcher_view(page) : SHOT_CURRENT;
+    if (page && target < 0) {
         puts("SHOT err invalid-page");
         return ASTER_EINVAL;
     }

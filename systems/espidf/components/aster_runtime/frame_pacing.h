@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-/* The frame-rate service accepts 1..120 Hz. Keep the fractional microseconds
+/* Use the effective frame rate. Keep the fractional microseconds
  * so the callback clock stays in phase with fixed-rate audio producers. */
 typedef struct {
     int64_t next_us;

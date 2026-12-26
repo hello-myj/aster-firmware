@@ -53,7 +53,7 @@ static const uint8_t *(*capture_callback)(void);
 
 void aster_idf_set_capture(const uint8_t *(*capture)(void))
 {
-    capture_callback = capture;
+    capture_callback = io.present ? capture : NULL;
 }
 
 const uint8_t *aster_idf_capture(void)
@@ -157,9 +157,12 @@ void aster_idf_set_io(const aster_idf_io_t *value)
 {
     surface.bars_current = false;
     io = value ? *value : (aster_idf_io_t){0};
-    /* Bound all multiplication used by the ABI, even with an invalid backend. */
-    if (!io.width || !io.height || io.width > 480 || io.height > 480)
-        memset(&io, 0, sizeof(io));
+    /* The display, its touch coordinates and capture share the same limits.
+     * Board identity and the IMU remain usable without a panel. */
+    if (!io.present || !io.width || !io.height || io.width > 480 || io.height > 480) {
+        io = (aster_idf_io_t){.system_info = io.system_info, .imu_read = io.imu_read};
+        capture_callback = NULL;
+    }
     if (io.touch_frame && (!io.max_touch_points || io.max_touch_points > ASTER_IDF_MAX_TOUCH))
         io.touch_frame = NULL;
     aster_idf_graphics_reset_touch();

@@ -515,6 +515,30 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
                 env={**os.environ, "ASTER_TEST_SD_ROOT": sd},
             )
     (out / "valid.wasm").write_bytes(module())
+    # A custom guest need not use the SDK's weak no-op lifecycle stubs.
+    optional = ("start", "stop", "destroy")
+    trial = out / "hooks.wasm"
+    for mask in range(8):
+        trial.write_bytes(module(omit=[h for i, h in enumerate(optional) if mask & (1 << i)]))
+        subprocess.run([out / "runner", trial], check=True, timeout=5)
+    for hook in ("init", "event"):
+        trial.write_bytes(module(omit=[hook]))
+        rejected = subprocess.run([out / "runner", trial], capture_output=True, timeout=5)
+        if rejected.returncode == 0 or f"missing lifecycle export: aster_app_{hook}".encode() not in rejected.stderr:
+            raise RuntimeError(f"required hook {hook} was not rejected")
+    for rate in (0, 1, 60, 90, 121):
+        trial.write_bytes(module(omit=optional, fps=rate))
+        subprocess.run([out / "runner", trial], check=True, timeout=5)
+    low_rate = out / "low-rate.wasm"
+    low_rate.write_bytes(module(omit=optional, fps=1, exit_on_frame=False))
+    control = out / "control-runner"
+    control_command = [
+        str(fixture / "control_mock.c") if arg == str(out / "main.c")
+        else str(control) if arg == str(out / "runner") else arg
+        for arg in compile_command
+    ]
+    subprocess.run([*control_command, "-Wl,--wrap=nanosleep"], check=True)
+    subprocess.run([control, trial, low_rate], check=True, timeout=10)
     watchdog_runner = [
         (
             str(fixture / "watchdog_mock.c")

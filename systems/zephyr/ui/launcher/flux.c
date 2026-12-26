@@ -13,6 +13,7 @@
 #include <aster/error.h>
 #include <aster/event.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdlib.h>
 #if defined(ASTER_SYSTEM_ESP_IDF)
@@ -201,7 +202,10 @@ static bool coasting, draw_pending;
 static uint64_t animation_ms, last_draw, hold_ms, clock_sec = UINT64_MAX;
 static bool animating, launching, visible, initialized, want_show = true, motion = true, quiet;
 static volatile bool dirty;
-static volatile int want_page = -1;
+static atomic_int want_page = -1;
+enum { VIEW_HOME, VIEW_FILTERS, VIEW_GROUP };
+static const char *const view_names[] = {"home", "apps", "all", "media", "games", "explore"};
+_Static_assert(ARRAY_SIZE(view_names) == VIEW_GROUP + ARRAY_SIZE(group_names), "launcher views");
 static int page, prior_page, action, brightness = 90, saved_volume = 60;
 static int brightness_pending = -1, volume_pending = -1;
 static bool volume_save;
@@ -376,7 +380,9 @@ static void notify(const char *value)
     if (toast)
         lv_obj_delete(toast);
     toast = box(root, 22, 343, 276, 48, ACCENT, 9);
-    text(toast, value, 12, 13, 252, 0x354324, 16, 220);
+    lv_obj_t *message = text(toast, value, 0, 0, 252, 0x354324, 16, 220);
+    lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(message);
     toast_until = aster_os_uptime_ms() + 2200;
 }
 
@@ -821,17 +827,18 @@ static void bind_ribbon(int slot, int idx)
 static void caption(void)
 {
     entry_t *e = current();
+    if (!e)
+        return;
     char buf[64];
-    const char *desc = e ? e->description : "这个频段还没有安装应用。";
-    set_label_text(description, desc, true);
+    set_label_text(description, e->description, true);
     lv_obj_set_height(description,
                       lv_font_get_line_height(lv_obj_get_style_text_font(description, 0)));
-    snprintf(buf, sizeof(buf), "%02d / %02d", count ? selected[group] + 1 : 0, count);
+    snprintf(buf, sizeof(buf), "%02d / %02d", selected[group] + 1, count);
     set_text(position, buf);
     if (home_layout.narrow_portrait) {
         set_label_text(pull_label, "向右拉开", true);
     } else {
-        snprintf(buf, sizeof(buf), "拉开%s", e ? e->name : "应用");
+        snprintf(buf, sizeof(buf), "拉开%s", e->name);
         set_label_text(pull_label, buf, true);
     }
     lv_obj_set_height(pull_label,
@@ -1109,6 +1116,28 @@ static void home_arrow(aster_ui_rect_t target, const aster_ui_metrics_t *m, int 
     lv_obj_center(icon(button, art, 0, 0, home_layout.narrow_portrait ? 20 : 13, 0x819b64));
 }
 
+static void empty_group(const aster_ui_metrics_t *m)
+{
+    const aster_ui_rect_t area = home_layout.stage;
+    const int line = lv_font_get_line_height(aster_ui_font(m->title_font));
+    const int art = 40 + m->gap;
+    const int extra = area.h >= line + art ? art : 0;
+    int top = area.y + (area.h - line - extra) / 2;
+    if (extra)
+        lv_obj_align(icon(body, ICON_BOX, 0, 0, 40, DIM), LV_ALIGN_TOP_MID, 0, top);
+    lv_obj_t *label = aster_ui_control_label(body, "该分类暂无应用", home_layout.caption.w,
+                                             m->title_font, FG);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, top + extra);
+
+    /* Keep the usual launch target. The button owns both a tap and the
+     * familiar rightward pull, including a release past its right edge. */
+    lv_obj_t *back = aster_ui_action_button(body, home_layout.launch, m, "返回全部",
+                                           ACCENT, 0xa7b58b, INK, clicked, (void *)(intptr_t)ACT_GROUP);
+    lv_obj_set_style_radius(back, home_layout.launch.h / 2, 0);
+    lv_obj_add_flag(back, LV_OBJ_FLAG_PRESS_LOCK);
+}
+
 static void build_home(int status_h)
 {
     const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
@@ -1143,15 +1172,21 @@ static void build_home(int status_h)
     lv_obj_set_style_text_align(filter_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(filter_label);
 
+    if (narrow) {
+        const int title_h = lv_font_get_line_height(lv_obj_get_style_text_font(title, 0));
+        lv_obj_set_pos(title, margin, (header_h - title_h) / 2);
+    }
+    if (!count) {
+        empty_group(&m);
+        return;
+    }
     position = text(body, "", 0, 0, 55, 0x91a184, 16, 128);
     lv_obj_set_style_text_align(position, LV_TEXT_ALIGN_RIGHT, 0);
     if (narrow) {
         const int counter_w = 64;
         const int position_h = lv_font_get_line_height(lv_obj_get_style_text_font(position, 0));
-        const int title_h = lv_font_get_line_height(lv_obj_get_style_text_font(title, 0));
         lv_obj_set_width(position, counter_w);
         lv_obj_set_pos(position, filter_x - m.gap - counter_w, (header_h - position_h) / 2);
-        lv_obj_set_pos(title, margin, (header_h - title_h) / 2);
     } else {
         lv_obj_set_pos(position, view_w - margin - ax(55), home_layout.stage.y - MAX(15, as(17)));
     }
@@ -1487,6 +1522,28 @@ static void show_page(int next)
     lv_obj_invalidate(root);
 }
 
+static const char *launch_error(int err)
+{
+    switch (err) {
+    case ASTER_EABI:
+        return "版本不支持，请更新应用";
+    case ASTER_ENOTSUP:
+        return "设备不支持，换个版本";
+    case ASTER_EBUSY:
+        return "系统忙，请稍后重试";
+    case ASTER_ENOMEM:
+        return "内存不足，稍后重试";
+    case ASTER_ESTATE:
+        return "系统未就绪，稍后重试";
+    case ASTER_ENOENT:
+        return "应用不存在，请重新安装";
+    case ASTER_EIO:
+        return "请检查存储卡后重试";
+    default:
+        return "启动失败，请重试";
+    }
+}
+
 static void open_current(void)
 {
     entry_t *e = current();
@@ -1502,7 +1559,7 @@ static void open_current(void)
     if (err) {
         launching = false;
         pull = 0;
-        notify(err == ASTER_ENOTSUP ? "应用不支持当前设备，请查看日志。" : "应用启动失败，请查看日志。");
+        notify(launch_error(err));
         redraw();
     }
 }
@@ -1595,7 +1652,7 @@ static void touch(const aster_touch_evt_t *raw)
         const bool on_launch = aster_ui_contains(launch_touch, raw->x, raw->y);
         const bool on_ribbon = aster_ui_contains(ribbon_touch, raw->x, raw->y) &&
                                !aster_ui_contains(filter_touch, raw->x, raw->y);
-        if (owned && (on_launch || on_ribbon)) {
+        if (owned && count && (on_launch || on_ribbon)) {
             aster_ui_lvgl_pointer(raw->x, raw->y, false);
             drag.down = true;
             drag.handle = on_launch;
@@ -1954,14 +2011,23 @@ void aster_launcher_on_registry_change(void)
     dirty = true;
 }
 
+int aster_launcher_view(const char *name)
+{
+    for (unsigned i = 0; name && i < ARRAY_SIZE(view_names); ++i)
+        if (!strcmp(name, view_names[i]))
+            return (int)i;
+    return -1;
+}
+
 void aster_launcher_show_page(int p)
 {
-    want_page = p ? FILTERS : HOME;
+    if (p >= 0 && (unsigned)p < ARRAY_SIZE(view_names))
+        atomic_store(&want_page, p);
 }
 
 void aster_launcher_step_page(int dir)
 {
-    if (visible && page == HOME)
+    if (visible && page == HOME && count)
         settle((selected[group] + (dir > 0 ? 1 : -1)) * 1000);
 }
 
@@ -2186,10 +2252,13 @@ void aster_launcher_pump_idle(void)
         if (err)
             notify("卸载失败，请查看系统日志。");
     }
-    if (want_page >= 0) {
-        int p = want_page;
-        want_page = -1;
-        show_page(p);
+    if (atomic_load(&want_page) >= 0) {
+        int view = atomic_exchange(&want_page, -1);
+        if (view >= VIEW_GROUP) {
+            group = view - VIEW_GROUP;
+            filter_entries();
+        }
+        show_page(view == VIEW_FILTERS ? FILTERS : HOME);
     }
     if (animating && now - last_draw >= FLUX_FRAME_MS) {
         int ease = flux_scroll_ease(now - animation_ms, scroll_duration, coasting);
@@ -2316,7 +2385,7 @@ static void dispatch_power_key(aster_power_key_action_t action)
             power_idle.screen_off = true;
     } else if (action == ASTER_KEY_ACTION_HOME) {
         if (visible)
-            want_page = HOME;
+            atomic_store(&want_page, VIEW_HOME);
         else
             aster_qpanel_request_exit("应用");
     }

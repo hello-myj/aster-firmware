@@ -1,4 +1,4 @@
-import sys, tempfile, unittest
+import json, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -7,6 +7,39 @@ from check_target import check
 
 
 class TargetIdentity(unittest.TestCase):
+    def test_idf_same_cpu_distinct_boards_and_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            (build / "config").mkdir()
+            settings = build / "config/sdkconfig.json"
+            flags = ["cc", '-DCONFIG_ASTER_TARGET_ID="riscv"', "-DASTER_REQUIRE_AOT=1",
+                     "-DCONFIG_ASTER_AOT_TARGET_ID=2", "-DCONFIG_ASTER_HTTP=1"]
+            commands = build / "compile_commands.json"
+            def compile_flags(args):
+                commands.write_text(json.dumps([{"file": "src/aster_runtime/runtime.c",
+                                                 "arguments": args}]))
+            compile_flags(flags)
+            for name in ("osptek-p4", "fakepod-s31"):
+                target = json.loads((ROOT / "hardware" / (name + ".json")).read_bytes())["public"]
+                config = dict(ASTER_BOARD_ID=target["board_id"], IDF_TARGET=target["soc"],
+                              IDF_TARGET_ARCH="riscv", WAMR_ENABLE_AOT=True,
+                              ASTER_DISPLAY_WIDTH=target["display"]["width"],
+                              ASTER_DISPLAY_HEIGHT=target["display"]["height"])
+                settings.write_text(json.dumps(config))
+                check(name, build)
+                self.assertFalse(target["display"]["runtime_switch"])
+                for key, value in (("ASTER_BOARD_ID", "other"), ("IDF_TARGET", "other"),
+                                   ("ASTER_DISPLAY_WIDTH", 1), ("ASTER_DISPLAY_HEIGHT", 0),
+                                   ("IDF_TARGET_ARCH", "xtensa"), ("WAMR_ENABLE_AOT", False)):
+                    settings.write_text(json.dumps({**config, key: value}))
+                    with self.subTest(name=name, field=key), self.assertRaises(ValueError):
+                        check(name, build)
+                settings.write_text(json.dumps(config))
+                compile_flags(flags[:2])
+                with self.assertRaisesRegex(ValueError, "AOT"):
+                    check(name, build)
+                compile_flags(flags)
+
     def test_same_cpu_wrong_hardware_choice_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

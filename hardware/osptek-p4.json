@@ -39,7 +39,7 @@
         "portrait",
         "landscape"
       ],
-      "runtime_switch": true
+      "runtime_switch": false
     },
     "deployment": {
       "transport": "serial",

@@ -35,6 +35,12 @@ python tools/bringup.py osptek-p4 menuconfig
 
 用可信串口执行 `ASTERPING` 检查 `board=osptek-p4-st7102`、`abi=5.0` 和 `sd=1`。用 `aster sys setup-status` 确认 `phase=9 error=0`，再用 `aster app list` 核对空清单。安装应用后可执行 `aster app info <应用ID>`，查看版本、当前代码槽、ABI 兼容性、AOT 状态和启动预检结果。预检不会执行应用。
 
+### 启动显示和图形内存
+
+默认直接启动桌面。需要检查面板色彩时打开 `CONFIG_ASTER_P4_LCD_COLOR_BARS`，按 8 行分块显示色条。每次提交都等 DMA 完成，随即释放临时内存，再留出 200 ms 观察时间。该选项独立于面板复位与触控复位的等待。
+
+需要为片内内存留空间时，可测试 `CONFIG_ASTER_P4_PATH_WORK_PSRAM`。它仅移动多边形绘制的扫描线和覆盖率工作区，默认关闭。启用前后应对照同一批复杂路径的帧时间和音频欠载，单看链接结果无法判断绘制速度。
+
 ### 烧录与串口
 
 烧录须使用完整的 bootloader、分区表和应用参数，不能把应用直接写到 0：

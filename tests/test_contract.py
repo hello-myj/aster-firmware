@@ -66,17 +66,27 @@ class Contract(unittest.TestCase):
 
     def test_hardware_exports_and_separate_selection(self):
         records = list((ROOT / "hardware").glob("*.json"))
-        self.assertEqual({p.stem for p in records}, {"lckfb-s3", "waveshare-35b", "osptek-p4", "fakepod-s31"})
+        current = {"lckfb-s3", "waveshare-35b", "osptek-p4", "fakepod-s31"}
+        self.assertLessEqual(current, {p.stem for p in records})
+        board_ids = set()
         for record in records:
-            public = json.loads(record.read_text())["public"]
+            public = json.loads(record.read_bytes())["public"]
             self.assertEqual(public["id"], record.stem)
             self.assertTrue(public["board_id"])
+            self.assertNotIn(public["board_id"], board_ids)
+            board_ids.add(public["board_id"])
             self.assertNotEqual(public["id"], public["soc"])
             self.assertTrue(public["name"])
-            self.assertTrue({"landscape", "portrait"}.issubset(public["display"]["modes"]))
+            if "display" in public["capabilities"]:
+                display = public["display"]
+                self.assertIsInstance(display["runtime_switch"], bool)
+                self.assertTrue(set(display["modes"]) <= {"landscape", "portrait", "headless"})
+                self.assertTrue(set(display["modes"]) & {"landscape", "portrait"})
+            if record.stem in current:
+                self.assertTrue({"landscape", "portrait"}.issubset(public["display"]["modes"]))
         bundle = bundle_files()
         self.assertEqual({name for name in bundle if name.startswith("targets/")},
-                         {"targets/lckfb-s3.json", "targets/waveshare-35b.json", "targets/osptek-p4.json", "targets/fakepod-s31.json"})
+                         {"targets/" + p.name for p in records})
         import firmware
         selected = ROOT / "boards/waveshare_35b/selection.conf"
         config = firmware.load_kconfig(selected)

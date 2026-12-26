@@ -68,12 +68,14 @@ static int snapshot(unsigned max, aster_touch_point_t *out)
     memcpy(out, memory + 256, n * sizeof(*out));
     return n;
 }
-static bool call(wasm_module_inst_t i, wasm_exec_env_t env, const char *name, int argc, uint32_t *a)
+enum hook { HOOK_EVENT };
+typedef struct { wasm_module_inst_t instance; } guest_hooks_t;
+
+static bool call(const guest_hooks_t *guest, enum hook hook, uint32_t *a)
 {
     static uint32_t mask;
-    (void)env;
-    assert(!strcmp(name, "aster_app_event") && argc == 1);
-    memcpy(&last, wasm_runtime_addr_app_to_native(i, a[0]), sizeof(last));
+    assert(hook == HOOK_EVENT);
+    memcpy(&last, wasm_runtime_addr_app_to_native(guest->instance, a[0]), sizeof(last));
     assert(last.type == ASTER_EVENT_TOUCH && last.timestamp_ms == (uint64_t)ms && !last.flags);
     assert(last.size == sizeof(last) && last.version == 1);
     assert(last.u.touch.slot < ASTER_IDF_MAX_TOUCH);
@@ -104,7 +106,7 @@ static void pump(int elapsed)
     ms += elapsed;
     aster_idf_ui_hooks_t ui_hooks = {.touch = system_touch};
     wasm_module_inst_t instance = NULL;
-    wasm_exec_env_t env = NULL;
+    guest_hooks_t guest = {.instance = instance};
     uint32_t args[1], event_offset = 64;
     aster_event_t *event = wasm_runtime_addr_app_to_native(instance, event_offset);
     int exited = 0;

@@ -22,8 +22,9 @@ void aster_launcher_show(void);
  * pass. Safe to call from the main/shell thread before/without LVGL. */
 void aster_launcher_request_show(void);
 
-/* Thread-safe page switch (0 = home, 1 = drawer) for the debug screenshot
- * CLI: records the want; the idle pump applies it, visual-only (no kv). */
+/* Screenshot views are queued for the owning UI worker. Selecting a view
+ * does not schedule a preference write or launch an application. */
+int aster_launcher_view(const char *name);
 void aster_launcher_show_page(int page);
 
 /* Step the page by `dir` (+1 = next). This one is a gesture on the glass,

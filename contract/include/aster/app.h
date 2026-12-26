@@ -18,7 +18,7 @@
  *   void aster_app_event(const aster_event_t *)
  *
  * Implemented in C by the app; exported from the module. Use ASTER_APP_EXPORT
- * (build.py passes --export for each of them).
+ * (build.py requires init and event, and exports the other hooks if defined).
  */
 
 #if defined(__wasm__)
@@ -34,7 +34,7 @@ static inline void aster_app_exit(int32_t code) { (void)aster_svc_exit(code); }
 void aster_app_exit(int32_t code);
 #endif
 
-/* Frame pacing: request N fps for ASTER_EVENT_FRAME (default 30, max 60). */
+/* Frame events default to 30 Hz. Zero restores 30, higher than 60 clamps to 60. */
 ASTER_API(3, 5, 1, int32_t, aster_app_set_framerate, (uint32_t fps), (fps));
 
 /* Monotonic milliseconds, modulo 2^32. */

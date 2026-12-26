@@ -34,7 +34,7 @@ def section(kind, data):
     return bytes([kind]) + encoded + data
 
 
-def module():
+def module(*, omit=(), fps=None, exit_on_frame=True):
     header = (ROOT / "contract/include/aster/system.h").read_text()
     v = [int(re.search(r"#define\s+ASTER_ABI_" + part + r"\s+(\d+)", header)[1])
          for part in ("MAJOR", "MINOR", "PATCH")]
@@ -47,7 +47,8 @@ def module():
     data += section(5, bytes([1, 0, 1]))
     exports = [name("memory") + bytes([2, 0])]
     for index, suffix in enumerate(("init", "start", "event", "stop", "destroy"), 1):
-        exports.append(name("aster_app_" + suffix) + bytes([0, index]))
+        if suffix not in omit:
+            exports.append(name("aster_app_" + suffix) + bytes([0, index]))
     data += section(7, bytes([len(exports)]) + b"".join(exports))
     # init checks ABI; event exits immediately; all other lifecycle exports are no-ops.
     def dispatch(*args):
@@ -56,6 +57,10 @@ def module():
     bodies = [b"\0" + dispatch(0x030102, 0, 0, 0, 0, 0) + b"\x41" + leb(abi)
               + bytes.fromhex("46 04 7f 41 00 05 41 7f 0b 0b"), b"\0\x0b",
               b"\0" + dispatch(0x010104, 0, 16, 4, 0, 0) + b"\x1a\x0b", b"\0\x0b", b"\0\x0b"]
+    if fps is not None:
+        bodies[0] = b"\0" + dispatch(0x030105, fps, 0, 0, 0, 0) + b"\x0b"
+    if not exit_on_frame:
+        bodies[2] = b"\0\x0b"
     data += section(10, bytes([len(bodies)]) + b"".join(bytes([len(b)]) + b for b in bodies))
     return data
 

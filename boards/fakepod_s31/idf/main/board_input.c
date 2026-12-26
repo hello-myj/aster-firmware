@@ -89,15 +89,27 @@ static void imu_init(i2c_master_bus_handle_t bus)
     if (i2c_master_bus_add_device(bus, &cfg, &imu) != ESP_OK)
         return;
     imu_lock = xSemaphoreCreateMutex();
+    if (!imu_lock) {
+        i2c_master_bus_rm_device(imu);
+        imu = NULL;
+        ESP_LOGW("fakepod", "QMI8658 unavailable: no mutex");
+        return;
+    }
     float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
     int r = fakepod_imu_read(&ax, &ay, &az, &gx, &gy, &gz);
     ESP_LOGI("fakepod", "QMI8658 sample status=%d accel=%.3f,%.3f,%.3f gyro=%.3f,%.3f,%.3f", r, ax,
              ay, az, gx, gy, gz);
 }
 
+bool fakepod_imu_available(void)
+{
+    /* A transient configuration failure is retried by fakepod_imu_read(). */
+    return imu && imu_lock;
+}
+
 int fakepod_imu_read(float *ax, float *ay, float *az, float *gx, float *gy, float *gz)
 {
-    if (!imu || !imu_lock)
+    if (!fakepod_imu_available())
         return -ENODEV;
     if (xSemaphoreTake(imu_lock, 0) != pdTRUE)
         return -EAGAIN;

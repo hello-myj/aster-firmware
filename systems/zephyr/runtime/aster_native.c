@@ -34,6 +34,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <aster/aster.h>
+#include "../../shared/port/service_dispatch.h"
 
 LOG_MODULE_REGISTER(aster_native, LOG_LEVEL_INF);
 
@@ -258,41 +259,22 @@ static int32_t n_time_get(wasm_exec_env_t env, uint32_t out_off, uint32_t size)
 
 /* ============ timer ============ */
 
+static uint32_t timer_serial;
+
 static int32_t n_timer_create(wasm_exec_env_t env, uint32_t period_ms, uint32_t repeat,
                               uint32_t user, uint32_t out_off)
 {
 	aster_app_ctx_t *ctx = ctx_of(env);
-	uint32_t *out = (uint32_t *)buf(env, out_off, 4);
-	if (!ctx || !out) {
+	if (!ctx)
 		return ASTER_EINVAL;
-	}
-	for (int i = 0; i < ASTER_TIMER_MAX; i++) {
-		if (!ctx->timers[i].used) {
-			ctx->timers[i].used = true;
-			ctx->timers[i].period_ms = period_ms ? period_ms : 1;
-			ctx->timers[i].repeat = repeat;
-			ctx->timers[i].user = user;
-			ctx->timers[i].next_ms =
-			        (uint64_t)k_uptime_get() + ctx->timers[i].period_ms;
-			*out = ASTER_HTYPE_TIMER | (uint32_t)(i + 1);
-			return ASTER_OK;
-		}
-	}
-	return ASTER_ENOMEM;
+	return aster_guest_timer_create(&ctx->timers, &timer_serial, (uint64_t)k_uptime_get(),
+	                                period_ms, repeat, user, svc_span(env, out_off, sizeof(uint32_t)));
 }
 
 static int32_t n_timer_destroy(wasm_exec_env_t env, uint32_t h)
 {
 	aster_app_ctx_t *ctx = ctx_of(env);
-	if (!ctx) {
-		return ASTER_EBADF;
-	}
-	int i = handle_index(h, ASTER_HTYPE_TIMER, ASTER_TIMER_MAX);
-	if (i < 0 || !ctx->timers[i].used) {
-		return ASTER_EBADF;
-	}
-	ctx->timers[i].used = false;
-	return ASTER_OK;
+	return ctx ? aster_guest_timer_destroy(&ctx->timers, h) : ASTER_EBADF;
 }
 
 /* ============ display ============ */
@@ -3012,7 +2994,6 @@ static uint32_t n_memcpy(wasm_exec_env_t env, uint32_t dest, uint32_t src, uint3
 #define APP_PERMITTED(env, bit) aster_ctx_perm(ctx_of(env), bit)
 #include "../../shared/port/app_extensions.inc"
 
-#include "../../shared/port/service_dispatch.h"
 static aster_launch_state_t *launch_state_for(wasm_exec_env_t env)
 {
     aster_app_ctx_t *ctx = ctx_of(env);

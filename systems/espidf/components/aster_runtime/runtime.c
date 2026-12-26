@@ -204,7 +204,8 @@ void aster_idf_request_stop(void)
     instance_unlock();
 }
 
-static uint32_t fps = 60;
+enum { DEFAULT_FPS = 30, MAX_FPS = 60 };
+static uint32_t fps = DEFAULT_FPS;
 
 static uint32_t now_ms(wasm_exec_env_t env)
 {
@@ -289,9 +290,7 @@ static void app_exit(wasm_exec_env_t env, int32_t code)
 static int32_t set_framerate(wasm_exec_env_t env, uint32_t rate)
 {
     (void)env;
-    if (rate == 0 || rate > 120)
-        return ASTER_EINVAL;
-    fps = rate;
+    fps = !rate ? DEFAULT_FPS : rate > MAX_FPS ? MAX_FPS : rate;
     return ASTER_OK;
 }
 
@@ -440,25 +439,60 @@ static bool end_callback(const char *name)
     return !stopped;
 }
 
-static int call(wasm_module_inst_t instance, wasm_exec_env_t env, const char *name, uint32_t count,
-                uint32_t *args)
+enum hook {
+    HOOK_INIT, HOOK_START, HOOK_EVENT, HOOK_PAUSE, HOOK_RESUME, HOOK_STOP, HOOK_DESTROY, HOOK_COUNT
+};
+static const char *const hook_names[HOOK_COUNT] = {
+    [HOOK_INIT] = "aster_app_init", [HOOK_START] = "aster_app_start", [HOOK_EVENT] = "aster_app_event",
+    [HOOK_PAUSE] = "aster_app_pause", [HOOK_RESUME] = "aster_app_resume",
+    [HOOK_STOP] = "aster_app_stop", [HOOK_DESTROY] = "aster_app_destroy"
+};
+
+typedef struct {
+    wasm_module_inst_t instance;
+    wasm_exec_env_t env;
+    wasm_function_inst_t functions[HOOK_COUNT];
+} guest_hooks_t;
+
+/* Look up each export once per instance, including the hot event callback. */
+static bool bind_hooks(guest_hooks_t *guest)
 {
-    wasm_function_inst_t function = wasm_runtime_lookup_function(instance, name);
-    if (!function) {
-        fprintf(stderr, "missing lifecycle export: %s\n", name);
-        return 0;
+    for (unsigned i = 0; i < HOOK_COUNT; i++) {
+        guest->functions[i] = wasm_runtime_lookup_function(guest->instance, hook_names[i]);
+        if (!guest->functions[i] && (i == HOOK_INIT || i == HOOK_EVENT)) {
+            fprintf(stderr, "missing lifecycle export: %s\n", hook_names[i]);
+            return false;
+        }
     }
+    return true;
+}
+
+static bool call(const guest_hooks_t *guest, enum hook hook, uint32_t *args)
+{
+    wasm_function_inst_t function = guest->functions[hook];
+    if (!function)
+        return true;
     if (!begin_callback())
-        return 0;
-    bool success = wasm_runtime_call_wasm(env, function, count, args);
+        return false;
+    const char *name = hook_names[hook];
+    bool success = wasm_runtime_call_wasm(guest->env, function, hook == HOOK_EVENT, args);
     if (!end_callback(name))
-        return 0;
+        return false;
     if (!success) {
-        const char *exception = wasm_runtime_get_exception(instance);
+        const char *exception = wasm_runtime_get_exception(guest->instance);
         fprintf(stderr, "%s: %s\n", name, exception ? exception : "guest call failed");
-        return 0;
     }
-    return 1;
+    return success;
+}
+
+/* Bound input and control latency even when the guest requests 1 Hz. An
+ * overrun still yields one tick. Only the final slice enables another frame. */
+static bool wait_frame_slice(int64_t remaining_us)
+{
+    TickType_t ticks = remaining_us > 0 ? pdMS_TO_TICKS((uint32_t)(remaining_us / 1000)) : 0;
+    const TickType_t slice = pdMS_TO_TICKS(16) ? pdMS_TO_TICKS(16) : 1;
+    vTaskDelay(ticks > slice ? slice : ticks ? ticks : 1);
+    return ticks > slice;
 }
 
 static int run_wasm(const char *path, const aster_launch_transfer_t *request, uint32_t perms, unsigned frame_limit)
@@ -476,7 +510,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
 #endif
     exited = 0;
     exit_code = 0;
-    fps = 60;
+    fps = DEFAULT_FPS;
     FILE *file = fopen(path, "rb");
     if (!file) {
         perror(path);
@@ -698,6 +732,9 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         fprintf(stderr, "runtime: invalid main auxiliary stack region\n");
         goto cleanup;
     }
+    guest_hooks_t guest = {.instance = instance, .env = env};
+    if (!bind_hooks(&guest))
+        goto cleanup;
     printf("runtime: %s ready: %s\n", aot_image ? "AOT" : "WASM", path);
     result = 1; /* Guest entry below: failures must not restart through fallback. */
     instance_lock();
@@ -712,7 +749,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
     if (atomic_load(&stop_requested))
         goto cleanup;
     uint32_t args[1] = {0};
-    if (!call(instance, env, "aster_app_init", 0, args))
+    if (!call(&guest, HOOK_INIT, args))
         goto cleanup;
 #if CONFIG_ASTER_APP_PROFILE
     app_profile_sample();
@@ -724,7 +761,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
     }
     if (exited)
         goto guest_stop;
-    if (!call(instance, env, "aster_app_start", 0, args))
+    if (!call(&guest, HOOK_START, args))
         goto cleanup;
     if (exited)
         goto guest_stop;
@@ -739,17 +776,18 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         result = ASTER_ENOMEM;
         goto cleanup;
     }
-    bool paused = false;
+    bool paused = false, waiting = false;
     frame_pacer_t pace = frame_pacer_start(esp_timer_get_time(), fps);
     for (unsigned frame = 0;
          (!frame_limit || frame < frame_limit) && !exited && !atomic_load(&stop_requested);) {
         bool want_pause = atomic_load(&pause_requested);
         if (want_pause != paused) {
-            const char *callback = want_pause ? "aster_app_pause" : "aster_app_resume";
-            if (wasm_runtime_lookup_function(instance, callback) &&
-                !call(instance, env, callback, 0, args))
+            if (!call(&guest, want_pause ? HOOK_PAUSE : HOOK_RESUME, args))
                 goto cleanup;
+            if (exited)
+                break;
             paused = want_pause;
+            waiting = false;
             if (!paused)
                 pace = frame_pacer_start(esp_timer_get_time(), fps);
             aster_idf_graphics_abort_frame();
@@ -760,12 +798,16 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
                     id, paused ? ASTER_APP_STATE_PAUSED : ASTER_APP_STATE_RUNNING, 0);
 #endif
         }
-        if (paused) {
 #ifdef ESP_PLATFORM
+        if (paused || waiting) {
             instance_lock();
             permissions_sync_locked();
             instance_unlock();
+            if (atomic_load(&stop_requested))
+                break;
+        }
 #endif
+        if (paused) {
             aster_event_t input;
             if (aster_idf_touch_event(&input) && ui_hooks.touch)
                 ui_hooks.touch(&input);
@@ -789,7 +831,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
             bool consumed = !injected && ui_hooks.touch && ui_hooks.touch(event);
             if (!injected && !consumed)
                 aster_idf_map_touch(event);
-            if (!consumed && !call(instance, env, "aster_app_event", 1, args))
+            if (!consumed && !call(&guest, HOOK_EVENT, args))
                 goto cleanup;
             if (exited)
                 break;
@@ -803,14 +845,24 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         }
         if (ui_hooks.tick)
             ui_hooks.tick();
+        if (exited || atomic_load(&stop_requested))
+            break;
+        if (waiting) {
+            int64_t left = pace.next_us - esp_timer_get_time();
+            if (left >= 1000 && pace.fps == fps) {
+                waiting = wait_frame_slice(left);
+                continue;
+            }
+            waiting = false;
+        }
         aster_event_t timer_event;
-        for (unsigned due = 0; due < 8 && !exited; due++) {
-            if (!aster_idf_next_timer(&timer_event))
-                break;
+        unsigned timer_cursor = 0;
+        const uint64_t timer_now_ms = (uint64_t)esp_timer_get_time() / 1000;
+        while (!exited && aster_idf_next_timer(&timer_event, &timer_cursor, timer_now_ms)) {
             event = wasm_runtime_addr_app_to_native(instance, event_offset);
             memcpy(event, &timer_event, sizeof(timer_event));
             args[0] = event_offset;
-            if (!call(instance, env, "aster_app_event", 1, args))
+            if (!call(&guest, HOOK_EVENT, args))
                 goto cleanup;
         }
         if (exited)
@@ -824,7 +876,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
             event = wasm_runtime_addr_app_to_native(instance, event_offset);
             memcpy(event, &next, sizeof(next));
             args[0] = event_offset;
-            if (!call(instance, env, "aster_app_event", 1, args))
+            if (!call(&guest, HOOK_EVENT, args))
                 goto cleanup;
         }
         if (exited)
@@ -842,7 +894,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
         raster_batch_frame = false;
 #endif
         args[0] = event_offset;
-        if (!call(instance, env, "aster_app_event", 1, args))
+        if (!call(&guest, HOOK_EVENT, args))
             goto cleanup;
         frame++;
         /* Include events, guest drawing and synchronous DMA in the period. */
@@ -850,8 +902,9 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
 #if CONFIG_ASTER_APP_PROFILE
         app_profile_frame((uint64_t)now - frame_start, fps);
 #endif
+        if (exited || atomic_load(&stop_requested) || (frame_limit && frame >= frame_limit))
+            break;
         int64_t remaining = frame_pacer_wait(&pace, now, fps);
-        TickType_t ticks = remaining > 0 ? pdMS_TO_TICKS((uint32_t)(remaining / 1000)) : 0;
         /* Always yield for watchdog/stop handling, including overloaded APPs. */
 #if ASTER_APP_EXTENSION_PORT
         /* Synchronous tile pairs already yield while joining the worker.
@@ -870,12 +923,12 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
             continue;
         }
 #endif
-        vTaskDelay(ticks ? ticks : 1);
+        waiting = wait_frame_slice(remaining);
     }
 guest_stop:
-    if (!call(instance, env, "aster_app_stop", 0, args))
+    if (!call(&guest, HOOK_STOP, args))
         goto cleanup;
-    if (!call(instance, env, "aster_app_destroy", 0, args))
+    if (!call(&guest, HOOK_DESTROY, args))
         goto cleanup;
     result = exited ? exit_code : atomic_load(&stop_requested) ? 0 : 124;
 cleanup:
@@ -888,6 +941,8 @@ cleanup:
 #endif
     instance_lock();
     active_instance = NULL;
+    /* Stop can cancel a pending handoff. Pause belongs to the old instance. */
+    atomic_store(&pause_requested, false);
 #ifdef ESP_PLATFORM
     permissions_end_locked();
 #endif

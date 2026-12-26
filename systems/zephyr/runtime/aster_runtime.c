@@ -964,24 +964,12 @@ static void app_event_loop(aster_app_ctx_t *ctx)
 		}
 
 		/* 2) timers */
-		for (int i = 0; i < ASTER_TIMER_MAX && !ctx->quit; i++) {
-			aster_timer_t *t = &ctx->timers[i];
-			if (t->used && t->next_ms && (uint64_t)k_uptime_get() >= t->next_ms) {
-				aster_event_t ev = {0};
-				ev.size = sizeof(ev);
-				ev.version = 1;
-				ev.type = ASTER_EVENT_TIMER;
-				ev.timestamp_ms = (uint64_t)k_uptime_get();
-				ev.u.timer.id = ASTER_HTYPE_TIMER | (uint32_t)(i + 1);
-				ev.u.timer.user = t->user;
-				deliver_event(ctx, &ev);
-				if (t->repeat) {
-					t->next_ms = (uint64_t)k_uptime_get() + t->period_ms;
-				} else {
-					t->used = false;
-				}
-			}
-		}
+		unsigned timer_cursor = 0;
+		const uint64_t timer_now_ms = (uint64_t)k_uptime_get();
+		aster_event_t timer_event;
+		while (!ctx->quit && aster_guest_timer_next(&ctx->timers, &timer_cursor,
+		                                             timer_now_ms, &timer_event))
+			deliver_event(ctx, &timer_event);
 
 		/* 2b) N5.5 network state change (coalesced, one per frame) */
 		if (!ctx->quit)

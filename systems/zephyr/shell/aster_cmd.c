@@ -1113,20 +1113,15 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_fs, SHELL_CMD_ARG(ls, NULL, "list [path]", cm
 #if IS_ENABLED(CONFIG_ASTER_SCREENSHOT)
 static int cmd_ui_screenshot(const struct shell *sh, size_t argc, char **argv)
 {
-	/* `ui screenshot [home|apps]` — the optional page lets an off-board
-	 * debugger (sdk/tools/shell_shot.py) capture the drawer too. The
-	 * launcher runs on the UI thread that services the grab, so setting
-	 * the want-flag from here is safe. */
+	/* Only the launcher worker touches LVGL, including category changes. */
 	if (argc >= 2) {
 #if IS_ENABLED(CONFIG_ASTER_LAUNCHER_NATIVE)
-		if (strcmp(argv[1], "home") == 0) {
-			aster_launcher_show_page(0);
-		} else if (strcmp(argv[1], "apps") == 0) {
-			aster_launcher_show_page(1);
-		} else {
-			shell_error(sh, "page: home|apps");
+		int view = aster_launcher_view(argv[1]);
+		if (view < 0) {
+			shell_error(sh, "page: home|apps|all|media|games|explore");
 			return -EINVAL;
 		}
+		aster_launcher_show_page(view);
 #else
 		shell_error(sh, "page arg needs the native launcher");
 		return -EINVAL;

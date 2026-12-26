@@ -35,6 +35,8 @@ static bool contact;
 static bool scan_complete;
 static bool wifi_connected;
 static int audio_volume = 70;
+static bool empty_catalog;
+static unsigned launch_attempts;
 
 static int present(const uint8_t *source, uint32_t left, uint32_t top, uint32_t width,
                    uint32_t height, uint32_t pitch)
@@ -66,6 +68,7 @@ static const uint8_t *capture(void)
 static int launch(const char *id)
 {
     (void)id;
+    ++launch_attempts;
     return ASTER_ESTATE;
 }
 
@@ -331,10 +334,15 @@ int fs_statvfs(const char *path, struct fs_statvfs *stat)
     return -ENOTSUP;
 }
 
+static int host_app_count(void)
+{
+    return empty_catalog ? 0 : aster_app_mgr_count();
+}
+
 static bool host_app_snapshot(int index, aster_service_app_t *out)
 {
     aster_app_rec_t record;
-    if (!aster_app_mgr_snapshot(index, &record))
+    if (empty_catalog || !aster_app_mgr_snapshot(index, &record))
         return false;
     *out = (aster_service_app_t){.state = record.state, .has_icon = record.has_icon,
                                 .has_aot = record.has_aot};
@@ -369,6 +377,89 @@ static void calibration_tap(uint32_t tx, uint32_t ty)
     pump(5);
     contact = false;
     pump(5);
+}
+
+static bool feedback_fits(const char *text)
+{
+    lv_obj_t *label = find_label(aster_ui_lvgl_screen(), text);
+    if (!label || !lv_obj_is_visible(label))
+        return false;
+    lv_area_t outer, inner;
+    lv_obj_get_coords(lv_obj_get_parent(label), &outer);
+    lv_obj_get_coords(label, &inner);
+    lv_point_t size;
+    lv_text_get_size(&size, text, lv_obj_get_style_text_font(label, 0),
+                     lv_obj_get_style_text_letter_space(label, 0), 0,
+                     lv_obj_get_content_width(label), LV_TEXT_FLAG_EXPAND);
+    return inner.x1 >= outer.x1 && inner.x2 <= outer.x2 && inner.y1 >= outer.y1 &&
+           inner.y2 <= outer.y2 && size.x <= lv_obj_get_content_width(label) &&
+           size.y <= lv_obj_get_content_height(label);
+}
+
+static bool check_home_feedback(const char *directory)
+{
+    /* Hide the test catalog, leaving only the built-in pages. Neither empty
+     * category should offer a launch or dispatch a command to the runtime. */
+    empty_catalog = true;
+    aster_launcher_on_registry_change();
+    pump(100);
+    lv_obj_t *screen = aster_ui_lvgl_screen();
+    /* Exercise the same named page requests as serial screenshot capture. */
+    if (aster_launcher_view("home") != 0 || aster_launcher_view("apps") != 1 ||
+        aster_launcher_view("unknown") >= 0)
+        return false;
+    const char *const categories[] = {"media", "games", "explore", "all"};
+    const char *const captions[] = {"媒体", "玩乐", "探索", "全部"};
+    for (unsigned i = 0; i < 4; i++) {
+        int view = aster_launcher_view(categories[i]);
+        if (view < 0)
+            return false;
+        aster_launcher_show_page(view);
+        pump(80);
+        if (!find_label(screen, captions[i]) ||
+            (find_label(screen, "返回全部") != NULL) != (i < 2) || launch_attempts)
+            return false;
+    }
+    const char *filters[] = {"媒体  ·  0", "玩乐  ·  0"};
+    for (unsigned i = 0; i < 2; i++) {
+        aster_launcher_show_page(1);
+        pump(100);
+        lv_obj_t *filter = find_label(screen, filters[i]);
+        if (!filter)
+            return false;
+        lv_obj_send_event(lv_obj_get_parent(filter), LV_EVENT_CLICKED, NULL);
+        pump(100);
+        if (!feedback_fits("该分类暂无应用") || !feedback_fits("返回全部") ||
+            find_label(screen, "向右拉开") || find_label(screen, "拉开应用") ||
+            find_label(screen, "上下拨动浏览") || (!i && save(directory, "empty-category")))
+            return false;
+        lv_area_t button;
+        lv_obj_get_coords(lv_obj_get_parent(find_label(screen, "返回全部")), &button);
+        x = (button.x1 + button.x2) / 2;
+        y = (button.y1 + button.y2) / 2;
+        contact = true;
+        pump(35);
+        if (i) {
+            x = panel_w - 1; /* pull past the button edge before release */
+            pump(35);
+        }
+        contact = false;
+        pump(100);
+        if (launch_attempts || find_label(screen, "返回全部") || !find_label(screen, "全部"))
+            return false;
+    }
+    /* Reveal the nine installed test cards. A failed real launch gesture
+     * should leave the launcher usable and display an actionable reason. */
+    empty_catalog = false;
+    aster_launcher_on_registry_change();
+    pump(100);
+    const int h = aster_ui_launcher_status_height(panel_w, panel_h);
+    const aster_ui_launcher_home_t home = aster_ui_launcher_home(panel_w, panel_h, h, 24);
+    calibration_tap(home.launch.x + home.launch.w / 2,
+                    home.status_h + home.launch.y + home.launch.h / 2);
+    pump(450);
+    return launch_attempts == 1 && feedback_fits("系统未就绪，稍后重试") &&
+           !save(directory, "launch-error");
 }
 
 static bool check_calibration(const char *directory)
@@ -426,7 +517,7 @@ static const aster_os_ops_t ui_os = {
 
 static const aster_services_ops_t ui_services = {
     .size = sizeof(ui_services), .version = ASTER_SERVICES_API_VERSION, .name = "idf-ui-test",
-    .app_count = aster_app_mgr_count, .app_snapshot = host_app_snapshot, .app_start = launch,
+    .app_count = host_app_count, .app_snapshot = host_app_snapshot, .app_start = launch,
     .registry_callback = aster_app_mgr_set_change_cb, .app_code_dir = aster_storage_app_code_dir,
     .storage_mounted = aster_storage_mounted, .kv_get = aster_kv_get, .kv_set = aster_kv_set,
     .kv_delete = aster_kv_delete,
@@ -469,6 +560,10 @@ int main(int argc, char **argv)
     if (!check_calibration(argv[1])) {
         fputs("host touch calibration flow failed\n", stderr);
         return 16;
+    }
+    if (!check_home_feedback(argv[1])) {
+        fputs("host empty category or launch feedback failed\n", stderr);
+        return 20;
     }
     /* Cross more entries than the visible five, then revisit them. Exercise
      * real bake/retire/rebind paths, and require cached pixels to be reused. */

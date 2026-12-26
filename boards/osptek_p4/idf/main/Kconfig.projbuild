@@ -56,6 +56,20 @@ config ASTER_APP_WATCHDOG_MS
     int "Maximum duration of a guest lifecycle/event callback (ms)"
     range 100 30000
     default 2000
+config ASTER_P4_LCD_COLOR_BARS
+    bool "Show a brief LCD color test on startup"
+    default n
+    help
+        Panel diagnostics only. The regular desktop uses the zeroed scanout
+        directly and does not allocate a second full-screen test image.
+config ASTER_P4_PATH_WORK_PSRAM
+    bool "Keep polygon work buffers in PSRAM"
+    depends on SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+    default n
+    help
+        Move CPU-only polygon coverage and scanline scratch out of internal
+        RAM. Benchmark path-heavy scenes on the board before choosing this
+        option. Audio buffers and the display DMA path are unaffected.
 config ASTER_APP_PROFILE
     bool "Measure foreground app frame intervals and sample heap usage"
     default n

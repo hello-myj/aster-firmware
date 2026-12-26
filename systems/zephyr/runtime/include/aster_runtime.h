@@ -11,9 +11,9 @@
 #include "aster_app_mgr.h"
 #include "aster_launch_state.h"
 #include "aster_gfx_frame.h"
+#include "../../../shared/port/guest_timers.h"
 
 #define ASTER_SURFACE_MAX 4
-#define ASTER_TIMER_MAX   8
 #define ASTER_FILE_MAX    8
 #define ASTER_TOUCH_MAX   2
 
@@ -31,14 +31,6 @@ typedef struct {
 	 * coordinate space, scaled onto the glass at present. */
 	bool     scale_fit;
 } aster_surface_t;
-
-typedef struct {
-	uint32_t period_ms;
-	uint32_t repeat;
-	uint32_t user;
-	uint64_t next_ms;
-	bool     used;
-} aster_timer_t;
 
 struct fs_file_t;
 
@@ -69,7 +61,7 @@ typedef struct aster_app_ctx {
 	aster_surface_t surfaces[ASTER_SURFACE_MAX];
 	aster_frame_state_t gfx_frame;
 	uint32_t gfx_published_surface;
-	aster_timer_t   timers[ASTER_TIMER_MAX];
+	aster_guest_timers_t timers;
 	aster_file_t    files[ASTER_FILE_MAX];
 
 	volatile uint32_t state; /* aster_app_state_t */

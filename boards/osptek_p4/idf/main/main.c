@@ -49,8 +49,8 @@
 #include "bootloader_random.h"
 
 /* LCD size */
-#define EXAMPLE_LCD_H_RES (480)
-#define EXAMPLE_LCD_V_RES (480)
+#define EXAMPLE_LCD_H_RES CONFIG_ASTER_DISPLAY_WIDTH
+#define EXAMPLE_LCD_V_RES CONFIG_ASTER_DISPLAY_HEIGHT
 
 #define MIPI_DPI_PX_FORMAT LCD_COLOR_FMT_RGB565
 #define BSP_LCD_COLOR_DEPTH 16
@@ -74,7 +74,7 @@
 #define EXAMPLE_TOUCH_RST (CONFIG_ASTER_P4_TOUCH_RESET_GPIO)
 #define EXAMPLE_TOUCH_INT (CONFIG_ASTER_P4_TOUCH_INT_GPIO)
 
-static const char *TAG = "EXAMPLE";
+static const char *TAG = "aster_p4";
 
 /* LCD IO and panel */
 static esp_lcd_panel_handle_t lcd_panel = NULL;
@@ -301,8 +301,8 @@ static esp_err_t app_lcd_init(void)
         .num_fbs = 1,
         .video_timing =
             {
-                .h_size = 480,
-                .v_size = 480,
+                .h_size = EXAMPLE_LCD_H_RES,
+                .v_size = EXAMPLE_LCD_V_RES,
                 .hsync_back_porch = 140,
                 .hsync_pulse_width = 2,
                 .hsync_front_porch = 120,
@@ -443,7 +443,8 @@ static int present_pixels(const uint8_t *pixels, uint32_t x, uint32_t y, uint32_
          * Entire panel rows are 64-byte aligned, including narrow updates. */
         void *frame = NULL;
         if (esp_lcd_dpi_panel_get_frame_buffer(lcd_panel, 1, &frame) == ESP_OK)
-            esp_cache_msync((uint8_t *)frame + y * 480 * 2, h * 480 * 2,
+            esp_cache_msync((uint8_t *)frame + y * EXAMPLE_LCD_H_RES * 2,
+                            h * EXAMPLE_LCD_H_RES * 2,
                             ESP_CACHE_MSYNC_FLAG_DIR_M2C);
     }
     return 0;
@@ -478,7 +479,33 @@ static int read_touch_frame(aster_idf_touch_point_t points[ASTER_IDF_MAX_TOUCH])
     return mask;
 }
 
-/* Experimental board bring-up plus the core Aster lifecycle subset. */
+#if CONFIG_ASTER_P4_LCD_COLOR_BARS
+static void lcd_color_bars(void)
+{
+    enum { ROWS = 8 };
+    const uint16_t bars[] = {0xf800, 0x07e0, 0x001f, 0xffff, 0x0000, 0xffe0};
+    uint16_t *pixels = heap_caps_malloc(EXAMPLE_LCD_H_RES * ROWS * sizeof(*pixels),
+                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!pixels) {
+        ESP_LOGW(TAG, "LCD test skipped: no scratch space");
+        return;
+    }
+    for (unsigned y = 0; y < ROWS; y++)
+        for (unsigned x = 0; x < EXAMPLE_LCD_H_RES; x++)
+            pixels[y * EXAMPLE_LCD_H_RES + x] = bars[x * 6 / EXAMPLE_LCD_H_RES];
+    for (unsigned y = 0; y < EXAMPLE_LCD_V_RES; y += ROWS) {
+        unsigned left = EXAMPLE_LCD_V_RES - y;
+        if (present_pixels((const uint8_t *)pixels, 0, y, EXAMPLE_LCD_H_RES,
+                           left < ROWS ? left : ROWS, EXAMPLE_LCD_H_RES)) {
+            ESP_LOGW(TAG, "LCD test interrupted");
+            break;
+        }
+    }
+    /* present_pixels waits for DMA completion. The delay is only for viewing. */
+    heap_caps_free(pixels);
+    vTaskDelay(pdMS_TO_TICKS(200));
+}
+#endif
 
 void app_main(void)
 {
@@ -498,24 +525,10 @@ void app_main(void)
      * This board profile reserves P4's SAR ADC for hardware RNG entropy;
      * microphone capture uses the external ES8311 over I2S. */
     bootloader_random_enable();
-    ESP_LOGW(TAG, "OSPTEK P4 bring-up; baseboard V1.5 schematic pinout, not hardware-tested");
     ESP_ERROR_CHECK(app_lcd_init());
-    uint16_t *pixels =
-        heap_caps_malloc(480 * 480 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!pixels) {
-        ESP_LOGE(TAG, "Cannot allocate RGB565 test image");
-#if CONFIG_ASTER_SYSTEM_OTA
-        aster_idf_update_boot_check(false);
+#if CONFIG_ASTER_P4_LCD_COLOR_BARS
+    lcd_color_bars();
 #endif
-        return;
-    }
-    const uint16_t bars[] = {0xf800, 0x07e0, 0x001f, 0xffff, 0x0000, 0xffe0};
-    for (int y = 0; y < 480; ++y)
-        for (int x = 0; x < 480; ++x)
-            pixels[y * 480 + x] = bars[x / 80];
-    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(lcd_panel, 0, 0, 480, 480, pixels));
-    /* Retain the buffer until shutdown; the panel transfer may be asynchronous. */
-    vTaskDelay(pdMS_TO_TICKS(200));
     esp_err_t ret = app_touch_init();
     if (ret != ESP_OK)
         ESP_LOGW(TAG, "Touch unavailable: %s; display remains available", esp_err_to_name(ret));
@@ -524,7 +537,7 @@ void app_main(void)
         .board = CONFIG_ASTER_BOARD_ID,
         .soc = "esp32p4",
         .cpu_arch = ASTER_ARCH_RISCV,
-        .cpu_freq_hz = 400000000,
+        .cpu_freq_hz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000000,
         .cpu_count = 2,
         .ram_internal = 768 * 1024,
         .ram_external = 32 * 1024 * 1024,
