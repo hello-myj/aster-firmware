@@ -80,10 +80,10 @@ int main(void)
     assert(aster_ws_decode(control_fragment, 2, &f) == -EPROTO);
     const uint8_t reserved[] = {0xc1, 0};
     assert(aster_ws_decode(reserved, 2, &f) == -EPROTO);
-    assert(aster_ws_utf8("\xe4\xb8\xad", 3));
-    assert(!aster_ws_utf8("\xc0\x80", 2));
-    assert(!aster_ws_utf8("\xed\xa0\x80", 3));
-    assert(!aster_ws_utf8("\xf4\x90\x80\x80", 4));
+    assert(aster_utf8_valid("\xe4\xb8\xad", 3));
+    assert(!aster_utf8_valid("\xc0\x80", 2));
+    assert(!aster_utf8_valid("\xed\xa0\x80", 3));
+    assert(!aster_utf8_valid("\xf4\x90\x80\x80", 4));
     assert(!aster_ws_close_check(NULL, 0));
     const uint8_t close_ok[] = {3, 232};
     assert(!aster_ws_close_check(close_ok, 2));

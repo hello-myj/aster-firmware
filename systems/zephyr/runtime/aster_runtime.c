@@ -136,6 +136,10 @@ static size_t wamr_largest_free(void)
 static bool runtime_inited;
 
 /* single running app (V1) */
+/* The current reservation lasts from enqueue to the final worker signal.
+ * Only the worker owns pointers. A shell operation holds owner_lock while
+ * accessing the context and drops it before waiting for the worker. */
+static K_MUTEX_DEFINE(owner_lock);
 static aster_app_ctx_t *current;
 static struct k_mutex app_lock; /* serialize start/stop vs shell */
 
@@ -143,20 +147,21 @@ static struct k_mutex app_lock; /* serialize start/stop vs shell */
 #include "launcher/launcher.h"
 #endif
 
-/* ABI 1.2 launch policy: deferred relaunch (handoff target / home UI).
+/* Deferred app handoff and home UI launch.
  * Launched from the system workqueue because the app worker cannot
  * hand itself a new app (aster_app_start waits on worker sems). */
 static struct k_work relaunch_work;
-static char relaunch_id[64];
+static K_MUTEX_DEFINE(relaunch_lock);
+static aster_launch_transfer_t relaunch;
 static void relaunch_fn(struct k_work *w);
-static void relaunch_policy_after(const char *exited_id);
+static void relaunch_submit(const aster_launch_transfer_t *request);
+static int app_start_common(const char *id, bool wait_ready, const aster_launch_transfer_t *incoming);
 
 /* one persistent worker thread executes ALL wasm work (V1: single app).
  * WAMR exec_env is thread-bound; keeping load/init/start/event-loop/stop/
  * teardown on one thread avoids per-launch races and guarantees the
  * self-exit / trap paths always reclaim `current`. */
 static struct k_thread app_thread_obj;
-static aster_app_ctx_t *worker_pending; /* ctx handed to the worker */
 static int worker_result;               /* start result, valid after worker_ready */
 static struct k_sem worker_go;          /* given by aster_app_start */
 static struct k_sem worker_ready;       /* given when start resolved (ok/err) */
@@ -180,7 +185,7 @@ int aster_runtime_display_mode_request(enum aster_display_mode mode)
 		return ASTER_ESTATE;
 	k_mutex_lock(&app_lock, K_FOREVER);
 	int result = ASTER_OK;
-	if (current || worker_pending)
+	if (aster_runtime_power_busy())
 		result = ASTER_EBUSY;
 	else
 		atomic_set(&display_mode_request, mode);
@@ -764,7 +769,7 @@ static void ui_service(aster_app_ctx_t *ctx)
 					continue;
 				}
 				if (g == ASTER_GEST_PANEL_UP) {
-					bool opened = aster_qpanel_request_exit(ctx->rec->name);
+					bool opened = aster_qpanel_request_exit(ctx->rec.name);
 					aster_gesture_reset();
 					LOG_INF("runtime: pull-up -> return confirmation %s (%s)",
 					        ctx->id, opened ? "open" : "unavailable");
@@ -1046,6 +1051,7 @@ static void ctx_cleanup(aster_app_ctx_t *ctx)
 	aster_gfx_drop_all(); /* free sprite-cache slots held by this app */
 #endif
 	if (ctx->module_inst) {
+		aster_camera_stream_cleanup(ctx->module_inst);
 		aster_device_raster_release();
 	}
 	aster_native_frame_release(ctx);
@@ -1078,7 +1084,7 @@ static int ctx_startup(aster_app_ctx_t *ctx)
 {
 	/* A package can remain installed when the display mode changes. Recheck
      * its requirements on the worker after applying a queued mode change. */
-	aster_app_rec_t *rec = ctx->rec;
+	aster_app_rec_t *rec = &ctx->rec;
 	int err = aster_app_mgr_check_launch(rec);
 	if (err)
 		return err;
@@ -1119,6 +1125,8 @@ static int ctx_startup(aster_app_ctx_t *ctx)
 		ctx_cleanup(ctx);
 		return ASTER_ESTATE;
 	}
+	if (ctx->quit)
+		return ASTER_OK;
 
 	int start_call = call_fn(ctx, ctx->f_start, 0, NULL);
 	if (start_call != 0 && !ctx->exit_clean) {
@@ -1160,52 +1168,49 @@ static void worker_fn(void *p1, void *p2, void *p3)
 		aster_deploy_ui_close();
 		aster_launcher_hide();
 #endif
-		aster_app_ctx_t *ctx = worker_pending;
-		/* Keep the pending reservation until startup has finished. Async
-		 * callers release app_lock before we run, so clearing it before
-		 * publishing current would allow a second launch during orientation
-		 * setup and overwrite the startup completion state. */
-
+		/* The enqueueing thread published the reservation before worker_go.
+		 * Only this worker may detach it. */
+		aster_app_ctx_t *ctx = current;
 		/* The launcher is down and this is the thread that owns LVGL:
 		 * the one moment the window can be turned without tearing a
 		 * frame that is mid-flush. Before ctx_startup, so the app's
 		 * aster_app_init sees the space it asked for. */
-		orient_lease_take(ctx->rec);
+		orient_lease_take(&ctx->rec);
 
-		/* publish the owner *before* running aster_app_init: native
-		 * calls (surface/fs) resolve ctx_of() during init too */
 #if IS_ENABLED(CONFIG_ASTER_LVGL)
 		aster_ui_lvgl_resync_window();
 		aster_gesture_reset();
 		aster_font_sd_session_begin();
 		aster_ui_fonts_prepare(aster_ui_lvgl_width(), aster_ui_lvgl_height(),
-		                       ctx->rec->name);
+		                       ctx->rec.name);
 #endif
-		current = ctx;
-		worker_result = ctx_startup(ctx);
+		worker_result = ctx->cancel_handoff ? ASTER_ECANCELLED : ctx_startup(ctx);
 		if (worker_result != ASTER_OK) {
 #if IS_ENABLED(CONFIG_ASTER_LVGL)
 			aster_font_sd_session_end();
 #endif
-			current = NULL;
 #if IS_ENABLED(CONFIG_ASTER_AUDIO)
 			(void)aster_plat_audio_stop();
 			aster_plat_audio_effect_reset();
 #endif
 			/* the ctx never ran: hand the record back, aster_app_start
 			 * published it as RUNNING before the handoff */
-			aster_app_mgr_set_state(ctx->id, ASTER_APP_STATE_CRASHED,
+			aster_app_mgr_set_state(ctx->id, worker_result == ASTER_ECANCELLED
+			                                ? ASTER_APP_STATE_STOPPED : ASTER_APP_STATE_CRASHED,
 			                        (uint32_t)-worker_result);
+			(void)aster_app_mgr_finish_install(ctx->id, false);
 			/* this path skips the teardown below, and it is the
 			 * launcher -- not another app -- that comes back, so
 			 * the window has to be put back here too. */
 			orient_lease_release();
 			LOG_WRN("app startup failed: %s (%d)", ctx->id, worker_result);
+			k_mutex_lock(&owner_lock, K_FOREVER);
+			current = NULL;
 			k_free(ctx);
-			if (atomic_cas(&worker_sync_start, 1, 0)) {
+			if (atomic_cas(&worker_sync_start, 1, 0))
 				k_sem_give(&worker_ready);
-			}
-			worker_pending = NULL;
+			k_sem_give(&worker_done);
+			k_mutex_unlock(&owner_lock);
 			continue;
 		}
 
@@ -1213,13 +1218,12 @@ static void worker_fn(void *p1, void *p2, void *p3)
 			ctx->state = ASTER_APP_STATE_RUNNING;
 			aster_app_mgr_set_state(ctx->id, ASTER_APP_STATE_RUNNING, 0);
 			aster_app_mgr_note_start(ctx->id, (uint64_t)k_uptime_get());
-			LOG_INF("app started: %s (%s, %u KB, %s)", ctx->id, ctx->rec->name,
+			LOG_INF("app started: %s (%s, %u KB, %s)", ctx->id, ctx->rec.name,
 			        (unsigned)(ctx->img_size / 1024), ctx->is_aot ? "AOT" : "wasm");
 		}
 		if (atomic_cas(&worker_sync_start, 1, 0)) {
 			k_sem_give(&worker_ready);
 		}
-		worker_pending = NULL;
 
 		app_event_loop(ctx);
 
@@ -1240,7 +1244,6 @@ static void worker_fn(void *p1, void *p2, void *p3)
 		aster_font_sd_session_end();
 #endif
 		ctx_cleanup(ctx);
-		k_free(ctx);
 
 #if IS_ENABLED(CONFIG_ASTER_LVGL)
 		/* The app under the sheet is gone -- stopped, crashed, or pulled
@@ -1250,7 +1253,7 @@ static void worker_fn(void *p1, void *p2, void *p3)
 		 * clears the freeze flag; left armed, the next app would start
 		 * with every present already swallowed (a black screen with no
 		 * obvious cause). Here rather than in the loop above because the
-		 * `continue`s there skip this -- and before relaunch_policy_after
+		 * `continue`s there skip this -- and before relaunch_submit
 		 * so the launcher is not raised with a stale sheet on top of it. */
 		aster_qpanel_on_app_stop();
 #endif
@@ -1268,30 +1271,36 @@ static void worker_fn(void *p1, void *p2, void *p3)
 		 * immediately. */
 		orient_lease_release();
 
+		aster_launch_transfer_t next = {0};
+		k_mutex_lock(&owner_lock, K_FOREVER);
+		bool completed = !crashed && !ctx->exit_code && !ctx->cancel_handoff;
+		if (completed && ctx->launch.pending)
+			next = ctx->launch.transfer;
 		current = NULL;
+		k_free(ctx);
 		k_sem_give(&worker_done);
+		k_mutex_unlock(&owner_lock);
 		bool installed;
 #if IS_ENABLED(CONFIG_ASTER_LVGL)
-		installed = aster_app_mgr_finish_install_progress(id, !crashed,
+		installed = aster_app_mgr_finish_install_progress(id, completed,
 		                                                  aster_ui_install_progress, NULL);
 		aster_ui_install_end();
 #else
-		installed = aster_app_mgr_finish_install(id, !crashed);
+		installed = aster_app_mgr_finish_install(id, completed);
 #endif
-		if (installed) {
-			if (!crashed && aster_runtime_launch_async(id) == ASTER_OK)
-				continue;
+		if (installed && completed) {
+			memset(&next, 0, sizeof(next));
+			strcpy(next.id, id);
 		}
-
-		/* ABI 1.2 launch policy: handoff target or home UI, deferred
-		 * to sysworkq (worker cannot launch itself). After the give so
-		 * a pending aster_app_stop returns first and its sem-reset in
-		 * aster_app_start cannot race our teardown. */
-		relaunch_policy_after(id);
+		if (!next.id[0] && sizeof(CONFIG_ASTER_SYSTEM_UI) > 1 &&
+		    strcmp(id, CONFIG_ASTER_SYSTEM_UI))
+			strncpy(next.id, CONFIG_ASTER_SYSTEM_UI, sizeof(next.id) - 1);
+		if (next.id[0])
+			relaunch_submit(&next);
 	}
 }
 
-static int app_start_common(const char *id, bool wait_ready)
+static int app_start_common(const char *id, bool wait_ready, const aster_launch_transfer_t *incoming)
 {
 	if (aster_power_pending())
 		return ASTER_EBUSY;
@@ -1305,12 +1314,15 @@ static int app_start_common(const char *id, bool wait_ready)
 		return ASTER_EIO;
 	}
 
-	k_mutex_lock(&app_lock, K_FOREVER);
+	/* A synchronous caller can hold app_lock until the VM signals ready.
+	 * The VM and system workqueue must never wait for their own work. */
+	if (k_mutex_lock(&app_lock, wait_ready ? K_FOREVER : K_NO_WAIT))
+		return ASTER_EBUSY;
 	aster_app_mgr_files_lock();
 	bool files_locked = true;
 	int ret = ASTER_OK;
 
-	if (current || worker_pending) {
+	if (aster_runtime_power_busy()) {
 		ret = ASTER_EBUSY; /* V1: one app at a time */
 		goto out;
 	}
@@ -1321,6 +1333,10 @@ static int app_start_common(const char *id, bool wait_ready)
 	}
 	if (rec->state == ASTER_APP_STATE_RUNNING || rec->state == ASTER_APP_STATE_PAUSED) {
 		ret = ASTER_EBUSY;
+		goto out;
+	}
+	if (incoming && incoming->generation && incoming->generation != rec->generation) {
+		ret = ASTER_ESTATE;
 		goto out;
 	}
 	ret = aster_app_mgr_check_launch(rec);
@@ -1334,33 +1350,27 @@ static int app_start_common(const char *id, bool wait_ready)
 	}
 	strncpy(ctx->id, id, sizeof(ctx->id) - 1);
 	ctx->framerate = 30;
-	/* find() hands back a const view because the record is app_mgr's, but
-	 * the runtime keeps a writable handle: ctx_load downgrades has_aot when
-	 * a corrupt AOT image forces the wasm fallback (see ctx_load, and
-	 * aster_app_mgr.c's own has_aot writes). Cast documents that intent. */
-	ctx->rec = (aster_app_rec_t *)rec;
+	/* The registry may be compacted or reordered by installation while an
+	 * app is live. Do not borrow another record's permission bits. */
+	ctx->rec = *rec;
+	ctx->launch.installed = true;
+	if (incoming)
+		ctx->launch.transfer = *incoming;
 
-	/* Publish the record as RUNNING *before* the handoff: from here the
-	 * worker owns the ctx -- and reads ctx->rec -- while it loads the
-	 * image, so a record left at STOPPED would let a concurrent
-	 * `aster app uninstall` delete the app directory mid-load and compact
-	 * recs[] under ctx->rec. The manager keys its uninstall guard and its
-	 * rescan preservation off this state, so it must cover the whole ctx
-	 * lifetime: worker_fn's startup-failure path hands it back to STOPPED
-	 * and teardown sets CRASHED/STOPPED once the ctx is gone. */
+	/* Mark the active code slot live before releasing files_lock. */
 	aster_app_mgr_set_state(id, ASTER_APP_STATE_RUNNING, 0);
 	/* The live-state reservation now rejects upgrades. Release before the
 	 * worker calls guest init, which may itself call appmgr APIs. */
 	aster_app_mgr_files_unlock();
 	files_locked = false;
 
-	/* hand the whole launch to the worker: load -> init -> start.
-	 * `current` is set there before wasm executes, so aster_app_exit and
-	 * owner lookups work even inside aster_app_init. */
+	/* Publish one reservation for the whole load/init/run/teardown cycle. */
 	k_sem_reset(&worker_done); /* drop counts from a prior self-exit */
 	k_sem_reset(&worker_ready);
 	atomic_set(&worker_sync_start, wait_ready ? 1 : 0);
-	worker_pending = ctx;
+	k_mutex_lock(&owner_lock, K_FOREVER);
+	current = ctx;
+	k_mutex_unlock(&owner_lock);
 	k_sem_give(&worker_go);
 	if (!wait_ready) {
 		ret = ASTER_OK;
@@ -1383,143 +1393,89 @@ out:
 
 int aster_app_start(const char *id)
 {
-	return app_start_common(id, true);
+	return app_start_common(id, true, NULL);
 }
 
 int aster_app_stop(const char *id)
 {
 	k_mutex_lock(&app_lock, K_FOREVER);
+	k_mutex_lock(&owner_lock, K_FOREVER);
 	aster_app_ctx_t *ctx = current;
-	int ret = ASTER_OK;
-
-	if (!ctx || strcmp(ctx->id, id) != 0) {
-		ret = ASTER_ENOENT;
-		goto out;
+	if (!ctx || strcmp(ctx->id, id)) {
+		k_mutex_unlock(&owner_lock);
+		k_mutex_unlock(&app_lock);
+		return ASTER_ENOENT;
 	}
+	ctx->cancel_handoff = true;
 	ctx->quit = true;
 	ctx->paused = false;
 	ctx->pending_ctrl = ASTER_CTRL_NONE;
-	if (k_sem_take(&worker_done, K_MSEC(5000))) {
-		/* worker stuck inside wasm: app stays marked; resources leak
-		 * until reboot but the shell remains usable */
+	k_mutex_unlock(&owner_lock);
+	int ret = k_sem_take(&worker_done, K_MSEC(5000)) ? ASTER_ETIMEDOUT : ASTER_OK;
+	k_mutex_unlock(&app_lock);
+	if (ret)
 		LOG_ERR("app %s did not stop in time", id);
-		ret = ASTER_ETIMEDOUT;
-		goto out;
-	}
-	LOG_INF("app stopped: %s", id);
-#if IS_ENABLED(CONFIG_ASTER_AUDIO)
-	(void)aster_plat_audio_stop();
-#endif
-out:
-	k_mutex_unlock(&app_lock);
+	else
+		LOG_INF("app stopped: %s", id);
 	return ret;
 }
 
-int aster_app_pause(const char *id)
+static int set_paused(const char *id, bool pause)
 {
 	k_mutex_lock(&app_lock, K_FOREVER);
+	k_mutex_lock(&owner_lock, K_FOREVER);
 	aster_app_ctx_t *ctx = current;
 	int ret = ASTER_OK;
-	/* id not the running app -> ENOENT (same as stop); id matches but it
-	 * is not RUNNING -> ESTATE (e.g. double pause). */
-	if (!ctx || strcmp(ctx->id, id) != 0) {
+	if (!ctx || strcmp(ctx->id, id))
 		ret = ASTER_ENOENT;
-		goto out;
-	}
-	if (ctx->state != ASTER_APP_STATE_RUNNING) {
+	else if (ctx->quit || ctx->state != (pause ? ASTER_APP_STATE_RUNNING : ASTER_APP_STATE_PAUSED))
 		ret = ASTER_ESTATE;
-		goto out;
+	else {
+		ctx->pending_ctrl = pause ? ASTER_CTRL_PAUSE : ASTER_CTRL_RESUME;
+		ctx->state = pause ? ASTER_APP_STATE_PAUSED : ASTER_APP_STATE_RUNNING;
+		aster_app_mgr_set_state(id, ctx->state, 0);
 	}
-	ctx->pending_ctrl = ASTER_CTRL_PAUSE; /* consumed on app thread */
-	ctx->state = ASTER_APP_STATE_PAUSED;
-	aster_app_mgr_set_state(id, ASTER_APP_STATE_PAUSED, 0);
-	LOG_INF("app paused: %s", id);
-out:
+	k_mutex_unlock(&owner_lock);
 	k_mutex_unlock(&app_lock);
 	return ret;
 }
 
-int aster_app_resume(const char *id)
+int aster_app_pause(const char *id) { return set_paused(id, true); }
+int aster_app_resume(const char *id) { return set_paused(id, false); }
+
+bool aster_app_stats(const char *id, aster_app_stats_t *out)
 {
-	k_mutex_lock(&app_lock, K_FOREVER);
+	k_mutex_lock(&owner_lock, K_FOREVER);
 	aster_app_ctx_t *ctx = current;
-	int ret = ASTER_OK;
-	if (!ctx || strcmp(ctx->id, id) != 0) {
-		ret = ASTER_ENOENT;
-		goto out;
-	}
-	if (ctx->state != ASTER_APP_STATE_PAUSED) {
-		ret = ASTER_ESTATE;
-		goto out;
-	}
-	ctx->pending_ctrl = ASTER_CTRL_RESUME; /* consumed on app thread */
-	ctx->state = ASTER_APP_STATE_RUNNING;
-	aster_app_mgr_set_state(id, ASTER_APP_STATE_RUNNING, 0);
-	LOG_INF("app resumed: %s", id);
-out:
-	k_mutex_unlock(&app_lock);
-	return ret;
+	bool found = ctx && !ctx->quit && ctx->state && (!id || !strcmp(ctx->id, id));
+	if (found)
+		*out = (aster_app_stats_t){ctx->start_ms, ctx->frame_no, ctx->framerate, ctx->paused};
+	k_mutex_unlock(&owner_lock);
+	return found;
 }
 
-aster_app_ctx_t *aster_app_current(void)
+/* The worker can publish a successor even while a synchronous shell start
+ * holds app_lock. The work item never holds relaunch_lock while starting. */
+static void relaunch_submit(const aster_launch_transfer_t *request)
 {
-	return current;
+	k_mutex_lock(&relaunch_lock, K_FOREVER);
+	relaunch = *request;
+	k_mutex_unlock(&relaunch_lock);
+	k_work_submit(&relaunch_work);
 }
-
-/* ---------- system-UI launch policy (ABI 1.2) ----------
- * Two relaunch paths run after an app fully tears down (worker thread):
- *  - handoff: the exiting app was itself the launcher and called
- *    aster_appmgr_start(target) -> launch target immediately;
- *  - home: any other app exits (clean, self-stop or crash) and the board
- *    configures a system UI -> re-launch CONFIG_ASTER_SYSTEM_UI so the device
- *    is never UI-less after boot. The UI itself exiting is final (no loop).
- * The policy handler runs on the system workqueue and enqueues the next
- * app without waiting for the worker to initialize it. */
 
 static void relaunch_fn(struct k_work *w)
 {
 	ARG_UNUSED(w);
-	char id[64];
-
-	/* Copy the target under app_lock, then release it before enqueueing. */
-	k_mutex_lock(&app_lock, K_FOREVER);
-	strncpy(id, relaunch_id, sizeof(id));
-	relaunch_id[0] = 0;
-	k_mutex_unlock(&app_lock);
-
-	if (!id[0]) {
+	k_mutex_lock(&relaunch_lock, K_FOREVER);
+	aster_launch_transfer_t request = relaunch;
+	memset(&relaunch, 0, sizeof(relaunch));
+	k_mutex_unlock(&relaunch_lock);
+	if (!request.id[0])
 		return;
-	}
-	/* App initialization runs on the UI worker and can need system workqueue
-	 * services (notably audio/storage). The policy handler must only enqueue;
-	 * waiting synchronously here would occupy sysworkq during that init. */
-	int ret = aster_runtime_launch_async(id);
-	if (ret != ASTER_OK) {
-		LOG_WRN("policy launch %s: %d", id, ret);
-	}
-}
-
-int aster_runtime_handoff(const char *id)
-{
-	if (!current) {
-		return ASTER_ESTATE;
-	}
-	if (!strcmp(current->id, id)) {
-		return ASTER_EINVAL;
-	}
-	aster_app_rec_t target;
-	if (!aster_app_mgr_find_snapshot(id, &target)) {
-		return ASTER_ENOENT;
-	}
-	int err = aster_app_mgr_check_launch(&target);
-	if (err)
-		return err;
-	k_mutex_lock(&app_lock, K_FOREVER);
-	strncpy(relaunch_id, id, sizeof(relaunch_id) - 1);
-	relaunch_id[sizeof(relaunch_id) - 1] = 0;
-	current->quit = true;
-	k_mutex_unlock(&app_lock);
-	return ASTER_OK;
+	int ret = app_start_common(request.id, false, &request);
+	if (ret != ASTER_OK)
+		LOG_WRN("policy launch %s: %d", request.id, ret);
 }
 
 /* Built-in launcher card tap (worker thread, no running app): enqueue `id`
@@ -1529,7 +1485,7 @@ int aster_runtime_launch_async(const char *id)
 	/* The launcher callback runs on worker_fn itself. Queue the ctx and return;
 	 * worker_fn consumes it on its next loop pass after LVGL dispatch finishes.
 	 * This also leaves sysworkq free while the app initializes. */
-	return app_start_common(id, false);
+	return app_start_common(id, false, NULL);
 }
 
 void aster_runtime_boot_ui(void)
@@ -1551,33 +1507,10 @@ void aster_runtime_boot_ui(void)
 		LOG_WRN("system ui %s not installed; shell only", CONFIG_ASTER_SYSTEM_UI);
 		return;
 	}
-	k_mutex_lock(&app_lock, K_FOREVER);
-	strncpy(relaunch_id, CONFIG_ASTER_SYSTEM_UI, sizeof(relaunch_id) - 1);
-	relaunch_id[sizeof(relaunch_id) - 1] = 0;
-	k_mutex_unlock(&app_lock);
-	k_work_submit(&relaunch_work);
+	aster_launch_transfer_t ui = {.id = CONFIG_ASTER_SYSTEM_UI};
+	relaunch_submit(&ui);
 	LOG_INF("system ui: booting %s", CONFIG_ASTER_SYSTEM_UI);
 #endif
-}
-
-static void relaunch_policy_after(const char *exited_id)
-{
-	const bool ui_set = sizeof(CONFIG_ASTER_SYSTEM_UI) > 1;
-
-	k_mutex_lock(&app_lock, K_FOREVER);
-	bool handoff = relaunch_id[0] != 0; /* aster_appmgr_start set a target */
-	if (!handoff && ui_set && strcmp(exited_id, CONFIG_ASTER_SYSTEM_UI) != 0) {
-		/* normal app quit -> return home to the system UI */
-		strncpy(relaunch_id, CONFIG_ASTER_SYSTEM_UI, sizeof(relaunch_id) - 1);
-		relaunch_id[sizeof(relaunch_id) - 1] = 0;
-		handoff = true;
-	}
-	bool submit = handoff && relaunch_id[0] != 0;
-	k_mutex_unlock(&app_lock);
-
-	if (submit) {
-		k_work_submit(&relaunch_work);
-	}
 }
 
 /* clean self-exit requested by the app (aster_app_exit): not a crash.
@@ -1603,5 +1536,8 @@ void aster_runtime_terminate(void)
 
 bool aster_runtime_power_busy(void)
 {
-	return current != NULL || worker_pending != NULL;
+	k_mutex_lock(&owner_lock, K_FOREVER);
+	bool busy = current != NULL;
+	k_mutex_unlock(&owner_lock);
+	return busy;
 }

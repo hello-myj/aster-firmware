@@ -170,3 +170,5 @@ ASTER_DEVICE_OP(int, raster_render_batch,
                 (const aster_raster_memory_t *memory, const aster_gfx_accel_tile_t *tiles),
                 (memory, tiles), int)
 ASTER_DEVICE_OP(void, raster_release, (void), (), void)
+ASTER_DEVICE_OP(int, cam_stream_start, (aster_cam_sink_t sink, void *ctx), (sink, ctx), int)
+ASTER_DEVICE_OP(int, cam_stream_stop, (void), (), int)

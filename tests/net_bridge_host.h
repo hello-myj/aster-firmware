@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <string.h>
 #include <aster/aster.h>
-#include "../systems/zephyr/services/aster_perms.h"
+#include "../common/package/aster_perms.h"
 #define IS_ENABLED(n) (n)
 #ifndef ASTER_TEST_NO_NET
 #define CONFIG_ASTER_NET 1

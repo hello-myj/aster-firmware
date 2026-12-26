@@ -54,7 +54,7 @@ def service_contract(files):
 
 
 def permission_bits(root=ROOT):
-    header = (root / "systems/zephyr/services/aster_perms.h").read_text(encoding="utf-8")
+    header = (root / "common/package/aster_perms.h").read_text(encoding="utf-8")
     bits = {name.lower(): 1 << int(bit) for name, bit in
             re.findall(r"#define\s+ASTER_PERM_(\w+)\s+\(1u << (\d+)\)", header)}
     if len(set(bits.values())) != len(bits) or not bits or max(bits.values()) >= 1 << 32:

@@ -39,7 +39,7 @@ int main(int argc, char **argv)
     aster_idf_clear_stop();
     if (pthread_create(&thread, NULL, stop, NULL))
         return 2;
-    int result = aster_idf_run_installed(argv[1], "test.stop", 0);
+    int result = aster_idf_run_installed(argv[1], &(aster_launch_transfer_t){.id = "test.stop"}, 0);
     pthread_join(thread, NULL);
     if (result != (automatic ? ASTER_ETIMEDOUT : 0) || !atomic_load(&seen) ||
         aster_idf_is_running())

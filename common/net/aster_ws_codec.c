@@ -320,45 +320,6 @@ int aster_ws_encode(uint8_t *out, size_t cap, unsigned op, bool fin, const void 
     return h + n;
 }
 
-bool aster_ws_utf8(const void *data, size_t n)
-{
-    const uint8_t *p = data;
-    size_t i = 0;
-    if (!p && n)
-        return false;
-    while (i < n) {
-        unsigned c = p[i++], count;
-        uint32_t code, min;
-        if (c < 128)
-            continue;
-        if (c >= 0xc2 && c <= 0xdf) {
-            count = 1;
-            code = c & 31;
-            min = 0x80;
-        } else if (c >= 0xe0 && c <= 0xef) {
-            count = 2;
-            code = c & 15;
-            min = 0x800;
-        } else if (c >= 0xf0 && c <= 0xf4) {
-            count = 3;
-            code = c & 7;
-            min = 0x10000;
-        } else
-            return false;
-        if (count > n - i)
-            return false;
-        while (count--) {
-            c = p[i++];
-            if ((c & 0xc0) != 0x80)
-                return false;
-            code = (code << 6) | (c & 63);
-        }
-        if (code < min || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-            return false;
-    }
-    return true;
-}
-
 int aster_ws_close_check(const void *data, size_t n)
 {
     if (n == 1 || n > 125 || (!data && n))
@@ -369,7 +330,7 @@ int aster_ws_close_check(const void *data, size_t n)
         if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 ||
             code == 1015 || (code >= 1016 && code < 3000))
             return -EPROTO;
-        if (!aster_ws_utf8(p + 2, n - 2))
+        if (!aster_utf8_valid(p + 2, n - 2))
             return -EILSEQ;
     }
     return 0;

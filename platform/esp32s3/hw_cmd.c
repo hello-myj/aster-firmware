@@ -149,8 +149,8 @@ static int cmd_disp_windowtest(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	aster_app_ctx_t *ctx = aster_app_current();
-	if (!ctx || !ctx->paused) {
+	aster_app_stats_t stats;
+	if (!aster_app_stats(NULL, &stats) || !stats.paused) {
 		shell_error(sh, "pause the foreground APP first");
 		return -EBUSY;
 	}

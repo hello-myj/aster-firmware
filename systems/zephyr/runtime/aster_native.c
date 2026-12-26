@@ -84,12 +84,12 @@ static aster_app_ctx_t *ctx_of(wasm_exec_env_t env)
  * fix instead of silent grandfathering. */
 static bool aster_ctx_perm(aster_app_ctx_t *ctx, uint32_t bit)
 {
-	return ctx && ctx->rec && (ctx->rec->perm_mask & bit) != 0;
+	return ctx && bit && (ctx->rec.perm_mask & bit) == bit;
 }
 
 static int32_t sandbox_map(aster_app_ctx_t *ctx, const char *apath, char *real, size_t n)
 {
-	uint32_t perm = (ctx && ctx->rec) ? ctx->rec->perm_mask : 0;
+	uint32_t perm = ctx ? ctx->rec.perm_mask : 0;
 
 	if (!ctx || aster_storage_sandbox(real, n, ctx->id, apath, perm) != 0) {
 		return ASTER_EPERM;
@@ -1565,6 +1565,9 @@ static int32_t n_cam_read(wasm_exec_env_t env, uint32_t off, uint32_t size)
 	/* Direct into the app's linear memory: the video buffer DMA pool is
 	 * drained by memcpy in the port, so no second 150 KB host bounce. */
 	int err = aster_plat_cam_grab_rgb565(dst, need);
+	if (err == -EBUSY) {
+		return ASTER_EBUSY;
+	}
 	if (err == -ETIMEDOUT) {
 		return ASTER_ETIMEDOUT;
 	}
@@ -2867,6 +2870,8 @@ static int32_t n_appmgr_install(wasm_exec_env_t env, uint32_t p, uint32_t pn, ui
                                 uint32_t an)
 {
 	aster_app_ctx_t *ctx = ctx_of(env);
+	if (ctx && ctx->quit)
+		return ASTER_EBUSY;
 	if (!ctx)
 		return ASTER_EBADF;
 	if (!aster_ctx_perm(ctx, ASTER_PERM_APPMGR) || !aster_ctx_perm(ctx, ASTER_PERM_FS) ||
@@ -2933,22 +2938,11 @@ static int32_t n_appmgr_list(wasm_exec_env_t env, uint32_t index, uint32_t info_
 	return ASTER_OK;
 }
 
-static int32_t n_appmgr_start(wasm_exec_env_t env, uint32_t id_off, uint32_t id_len)
-{
-	aster_app_ctx_t *ctx = ctx_of(env);
-	if (!aster_ctx_perm(ctx, ASTER_PERM_APPMGR)) {
-		return ASTER_EPERM;
-	}
-	char id[64];
-	if (app_str(env, id_off, id_len, id, sizeof(id)) < 0) {
-		return ASTER_EINVAL;
-	}
-	return aster_runtime_handoff(id);
-}
-
 static int32_t n_appmgr_uninstall(wasm_exec_env_t env, uint32_t id_off, uint32_t id_len)
 {
 	aster_app_ctx_t *ctx = ctx_of(env);
+	if (ctx && ctx->quit)
+		return ASTER_EBUSY;
 	if (!aster_ctx_perm(ctx, ASTER_PERM_APPMGR)) {
 		return ASTER_EPERM;
 	}
@@ -3019,6 +3013,24 @@ static uint32_t n_memcpy(wasm_exec_env_t env, uint32_t dest, uint32_t src, uint3
 #include "../../shared/port/app_extensions.inc"
 
 #include "../../shared/port/service_dispatch.h"
+static aster_launch_state_t *launch_state_for(wasm_exec_env_t env)
+{
+    aster_app_ctx_t *ctx = ctx_of(env);
+    return ctx ? &ctx->launch : NULL;
+}
+#define LAUNCH_STATE(env) launch_state_for(env)
+#define LAUNCH_CAN(env, mask) aster_ctx_perm(ctx_of(env), mask)
+#define LAUNCH_ID(env) ctx_of(env)->id
+#define LAUNCH_BUSY(env) ctx_of(env)->quit
+#define LAUNCH_EXIT(env) (ctx_of(env)->quit = true)
+#include "../../shared/port/launch.inc"
+#if IS_ENABLED(CONFIG_ASTER_CAMERA)
+#include "../../shared/port/camera_stream.inc"
+#define SVC_CAM_REVOKE(env) aster_camera_stream_cleanup(wasm_runtime_get_module_inst(env))
+#else
+void aster_camera_stream_cleanup(wasm_module_inst_t inst) { (void)inst; }
+#define SVC_PORT_MASK(sid) ((sid) == ASTER_SVC_CAMERA_STREAM ? 0u : UINT32_MAX)
+#endif
 
 static int32_t service_invoke(SVC_PARAMS)
 {
@@ -3033,7 +3045,7 @@ static int32_t service_invoke(SVC_PARAMS)
     SVC_CASE(1, aster_app_set_framerate, n_set_framerate);
     SVC_CASE(0, aster_appmgr_count, n_appmgr_count);
     SVC_CASE(3, aster_appmgr_list, n_appmgr_list);
-    SVC_CASE(2, aster_appmgr_start, n_appmgr_start);
+    LAUNCH_CASES();
     SVC_CASE(4, aster_appmgr_install, n_appmgr_install);
     SVC_CASE(2, aster_system_get_info, n_system_get_info);
     SVC_CASE(2, aster_appmgr_uninstall, n_appmgr_uninstall);
@@ -3087,6 +3099,12 @@ static int32_t service_invoke(SVC_PARAMS)
     SVC_CASE(2, aster_gyro_read, n_gyro_read);
     SVC_CASE(2, aster_cam_info, n_cam_info);
     SVC_CASE(2, aster_cam_read, n_cam_read);
+#if IS_ENABLED(CONFIG_ASTER_CAMERA)
+    SVC_CASE(2, aster_cam_stream_open, n_cam_stream_open);
+    SVC_CASE(4, aster_cam_stream_read, n_cam_stream_read);
+    SVC_CASE(2, aster_cam_stream_status, n_cam_stream_status);
+    SVC_CASE(1, aster_cam_stream_close, n_cam_stream_close);
+#endif
     SVC_CASE(2, aster_input_touch, n_input_touch);
     SVC_CASE(2, aster_kv_delete, n_kv_delete);
     SVC_CASE(4, aster_kv_get, n_kv_get);

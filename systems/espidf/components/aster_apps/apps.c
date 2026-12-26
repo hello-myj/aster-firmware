@@ -38,7 +38,7 @@ static void watchdog(void *unused)
 }
 
 typedef struct {
-    char id[64];
+    aster_launch_transfer_t request;
     bool diagnostic;
 } job_t;
 
@@ -78,62 +78,65 @@ static void worker(void *registry_ready)
             aster_app_mgr_files_lock();
             aster_app_rec_t rec;
             char path[256], dir[192];
-            bool have = aster_app_mgr_find_snapshot(job.id, &rec);
+            bool have = aster_app_mgr_find_snapshot(job.request.id, &rec);
             if (have)
-                result = aster_app_mgr_check_launch(&rec);
-            if (!result && aster_storage_app_code_dir(dir, sizeof(dir), job.id) == 0 &&
+                result = job.request.generation && job.request.generation != rec.generation
+                             ? ASTER_ESTATE : aster_app_mgr_check_launch(&rec);
+            if (!result && aster_storage_app_code_dir(dir, sizeof(dir), job.request.id) == 0 &&
                 snprintf(path, sizeof(path), "%s/%s", dir, rec.has_aot ? "app.aot" : "app.wasm") <
                     (int)sizeof(path)) {
                 /* Reserve the record before dropping files_lock; installation
                  * and uninstall cannot mutate this code generation while live. */
-                aster_app_mgr_set_state(job.id, ASTER_APP_STATE_RUNNING, 0);
-                aster_app_mgr_note_start(job.id, esp_timer_get_time() / 1000);
+                aster_app_mgr_set_state(job.request.id, ASTER_APP_STATE_RUNNING, 0);
+                aster_app_mgr_note_start(job.request.id, esp_timer_get_time() / 1000);
                 aster_app_mgr_files_unlock();
                 /* Map the service's Zephyr-style volume path to IDF VFS. */
                 char actual[256];
                 snprintf(actual, sizeof(actual), "/SD%s", path + 4);
-                result = aster_idf_run_installed(actual, job.id, rec.perm_mask);
+                result = aster_idf_run_installed(actual, &job.request, rec.perm_mask);
 #ifndef ASTER_REQUIRE_AOT
                 if (rec.has_aot && result == ASTER_EABI && !aster_idf_stop_is_requested()) {
                     /* AOT failure before guest entry (including SRAM pressure)
                      * can fall back; never rerun an app after a guest failure. */
                     snprintf(actual, sizeof(actual), "/SD%s/app.wasm", dir + 4);
-                    ESP_LOGW("aster_apps", "AOT unavailable for %s; retry portable WASM", job.id);
-                    result = aster_idf_run_installed(actual, job.id, rec.perm_mask);
+                    ESP_LOGW("aster_apps", "AOT unavailable for %s; retry portable WASM", job.request.id);
+                    result = aster_idf_run_installed(actual, &job.request, rec.perm_mask);
                 }
 #else
                 if (result == ASTER_EABI)
-                    ESP_LOGE("aster_apps", "AOT required for %s; WASM fallback disabled", job.id);
+                    ESP_LOGE("aster_apps", "AOT required for %s; WASM fallback disabled", job.request.id);
 #endif
                 aster_app_mgr_set_state(
-                    job.id, result ? ASTER_APP_STATE_CRASHED : ASTER_APP_STATE_STOPPED, result);
+                    job.request.id, result ? ASTER_APP_STATE_CRASHED : ASTER_APP_STATE_STOPPED, result);
             } else {
                 if (!result)
                     result = ASTER_ENOENT;
                 aster_app_mgr_files_unlock();
             }
         }
-        ESP_LOGI("aster_apps", "APP %s finished, result=%d", job.diagnostic ? "diagnostic" : job.id,
+        ESP_LOGI("aster_apps", "APP %s finished, result=%d", job.diagnostic ? "diagnostic" : job.request.id,
                  result);
         bool installed = aster_app_mgr_finish_install_progress(
-            job.id, !result && !aster_idf_stop_is_requested(), aster_idf_ui_install_progress, NULL);
+            job.request.id, !result && !aster_idf_stop_is_requested(), aster_idf_ui_install_progress, NULL);
         aster_idf_ui_install_end();
         aster_idf_ui_after_app();
-        char next[64];
         if (installed && !aster_power_pending() && !result && !aster_idf_stop_is_requested()) {
-            aster_idf_clear_stop();
+            memset(&job.request.message, 0, sizeof(job.request.message));
+            job.request.generation = 0;
             if (xQueueSend(queue, &job, 0) == pdTRUE)
                 continue;
         }
         if (!aster_power_pending() && !result && !aster_idf_stop_is_requested() &&
-            aster_idf_take_handoff(next)) {
+            aster_idf_take_handoff(&job.request)) {
             /* Retain the single-worker reservation until the successor starts. */
-            memset(&job, 0, sizeof(job));
-            snprintf(job.id, sizeof(job.id), "%s", next);
-            aster_idf_clear_stop();
+            job.diagnostic = false;
+            /* A stop request during handoff applies to the successor too.
+             * Only an idle-to-busy launch may clear the cancellation flag. */
             if (xQueueSend(queue, &job, 0) == pdTRUE)
                 continue;
         }
+        aster_idf_begin_launch(NULL);
+        memset(&job, 0, sizeof(job));
         xSemaphoreTake(state_lock, portMAX_DELAY);
         busy = false;
         xSemaphoreGive(state_lock);
@@ -162,7 +165,7 @@ static int launch(const char *id, bool diagnostic)
     }
     job_t job = {.diagnostic = diagnostic};
     if (id)
-        strcpy(job.id, id);
+        strcpy(job.request.id, id);
     aster_idf_clear_stop();
     busy = true;
     bool sent = xQueueSend(queue, &job, 0) == pdTRUE;

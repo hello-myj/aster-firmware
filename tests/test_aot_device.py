@@ -67,7 +67,9 @@ int main(void) {
 
     def test_install_rejects_missing_or_wrong_cpu_aot_before_writing(self):
         source = (ROOT / 'systems/zephyr/services/aster_pkg.c').read_text()
-        code = source[source.index('static bool install_id_valid('):source.index('\t/* Signature gate BEFORE')]
+        identity = (ROOT / 'common/package/aster_identity.h').read_text().replace('#pragma once', '')
+        start = source.index('#ifdef CONFIG_ASTER_PKG_FAULT_INJECTION\nstatic void pkg_trace')
+        code = identity + '\n' + source[start:source.index('\t/* Signature gate BEFORE')]
         code = code.replace('size_t size = 0;', 'size_t size = 0; (void)resources;')
         harness = r'''
 #include <assert.h>

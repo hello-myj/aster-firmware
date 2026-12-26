@@ -59,3 +59,7 @@ target_compile_definitions(app PRIVATE ${WAMR_COMPILE_DEFS} BH_VPRINTF=vprintf)
 target_compile_options(app PRIVATE -Wno-type-limits)
 
 target_sources(app PRIVATE "${ASTER_ROOT}/common/port/aster_cli.c")
+if(CONFIG_ASTER_CAMERA)
+  target_sources(app PRIVATE "${ASTER_ROOT}/common/camera/aster_camera_stream.c")
+  target_include_directories(app PRIVATE "${ASTER_ROOT}/common/camera")
+endif()

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "aster_identity.h"
 #include <aster/error.h>
 #include <aster/display.h>
 
@@ -28,7 +29,7 @@
 #define ASTER_APP_DESCRIPTION_MAX 128
 /* 255.255.255, plus one byte to detect a truncated field and a terminator. */
 #define ASTER_ABI_TEXT_SIZE 13
-#define ASTER_MAX_PERMISSIONS 10
+#define ASTER_MAX_PERMISSIONS 12
 
 #define ASTER_PKG_FLAG_SIGNED  1u
 /* bit1 reserved: was ASTER_PKG_FLAG_HAS_UI (UIB1 ui.bin), dropped in ABI 3.0 */
@@ -57,6 +58,12 @@
  * NOT mean "adaptive". Every producer has to set this explicitly. */
 #define ASTER_ORIENT_ANY ((int8_t)-1)
 
+typedef struct {
+	char     file_types[8][13];
+	uint8_t  count;
+	bool     input_method;
+} aster_pkg_handlers_t;
+
 /* Manifest fields kept after parsing */
 typedef struct {
 	char     id[64];
@@ -77,6 +84,7 @@ typedef struct {
 	uint32_t optional_n;
 	char     permissions[ASTER_MAX_PERMISSIONS][24];
 	uint32_t permissions_n;
+	aster_pkg_handlers_t handlers;
 	char     category[16]; /* game / tool / system / empty */
 	int8_t   orientation;  /* ASTER_ORIENT_x, or ASTER_ORIENT_ANY */
 	bool     has_icon;
@@ -114,6 +122,7 @@ bool aster_pkg_abi_allowed(uint32_t device, const char *minimum, const char *tar
 /* Boot-time registry stores only the required bits. Availability is queried at launch. */
 int aster_pkg_read_requires(const char *json, char names[8][24]);
 int aster_pkg_read_permissions(const char *json, char names[ASTER_MAX_PERMISSIONS][24]);
+int aster_pkg_read_handlers(const char *json, uint32_t permissions, aster_pkg_handlers_t *out);
 int aster_pkg_read_boards(const char *json, char boards[8][40]);
 bool aster_pkg_board_allowed(char boards[][40], int count, const char *board_id);
 uint64_t aster_pkg_required_mask(char names[][24], int count);

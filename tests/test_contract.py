@@ -35,9 +35,9 @@ class Contract(unittest.TestCase):
         self.assertEqual(api["signatures"], dict.fromkeys(imports, "(iiiiii)i"))
         self.assertEqual(set(api["domains"]), imports)
         self.assertEqual(sorted(s for ids in api["domains"].values() for s in ids),
-                         list(range(1, 16)))
-        self.assertEqual(len(api["operations"]), 97)
-        self.assertEqual(len({op["route"] for op in api["operations"].values()}), 97)
+                         list(range(1, 19)))
+        self.assertEqual(len(api["operations"]), 108)
+        self.assertEqual(len({op["route"] for op in api["operations"].values()}), 108)
 
     def test_native_services_cover_the_contract(self):
         api = json.loads(bundle_files()["contract/api.json"])
@@ -45,9 +45,15 @@ class Contract(unittest.TestCase):
         for path in ("systems/espidf/components/aster_runtime", "systems/zephyr/runtime"):
             files = (ROOT / path).glob("*.c")
             source = "\n".join(f.read_text(encoding="utf-8") for f in files)
+            self.assertEqual(source.count("LAUNCH_CASES();"), 1)
+            source += (ROOT / "systems/shared/port/launch.inc").read_text(encoding="utf-8")
+            # Only ports with a camera producer implement the streaming service.
+            supported = {name: argc for name, argc in expected.items()
+                         if not path.startswith("systems/espidf") or
+                         api["operations"][name]["route"] >> 16 != 17}
             bindings = re.findall(r"SVC_(?:CASE|DRAW)\((\d+), (aster_\w+),", source)
-            self.assertEqual(len(bindings), len(expected), path)
-            self.assertEqual({name: int(n) for n, name in bindings}, expected, path)
+            self.assertEqual(len(bindings), len(supported), path)
+            self.assertEqual({name: int(n) for n, name in bindings}, supported, path)
             self.assertIn("ASTER_DOMAIN_MAP(NATIVE_GATE)", source)
 
     def test_release_is_reproducible(self):

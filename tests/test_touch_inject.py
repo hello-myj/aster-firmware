@@ -24,7 +24,8 @@ class TouchInjection(unittest.TestCase):
             source = (RUNTIME / 'runtime.c').read_text()
             start = source.index('for (unsigned input_count = 0;')
             (out / 'touch_loop.inc').write_text(source[start:source.index('if (ui_hooks.tick)', start)])
-            includes = [out, RUNTIME, ROOT / 'contract/include', ROOT / 'modules/wamr/core/iwasm/include']
+            includes = [out, RUNTIME, ROOT / 'contract/include', ROOT / 'common/package',
+                        ROOT / 'modules/wamr/core/iwasm/include']
             cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
                   *['-I' + str(p) for p in includes], str(RUNTIME / 'graphics.c')]
             exe = out / 'touch'

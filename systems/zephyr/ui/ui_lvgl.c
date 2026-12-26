@@ -74,7 +74,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 	 * its background. Launcher teardown and delayed font invalidations
 	 * still refresh that screen while timers and screenshot polling run.
 	 * Only the open control panel owns LVGL pixels over a running app. */
-	if (aster_app_current() && !aster_qpanel_is_open()) {
+	if (aster_runtime_power_busy() && !aster_qpanel_is_open()) {
 		LOG_DBG("skip LVGL background over app: %d,%d..%d,%d", area->x1, area->y1, area->x2,
 		        area->y2);
 		lv_display_flush_ready(disp);

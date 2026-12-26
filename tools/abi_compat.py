@@ -74,11 +74,19 @@ def snapshot(root, clang):
 
         def fields(rec, prefix=''):
             result = []
-            for f in rec.get('inner', []):
+            members = rec.get('inner', [])
+            for i, f in enumerate(members):
                 if f.get('kind') != 'FieldDecl':
                     continue
                 if not f.get('name'):
-                    raise ValueError('anonymous field requires explicit ABI probe support')
+                    # Clang emits the anonymous record immediately before
+                    # its implicit field. Its members share the outer scope.
+                    prev = members[i - 1] if i else {}
+                    if (not f.get('isImplicit') or prev.get('kind') != 'RecordDecl'
+                            or not prev.get('completeDefinition') or prev.get('name')):
+                        raise ValueError('cannot resolve anonymous ABI field')
+                    result.extend(fields(prev, prefix))
+                    continue
                 path = prefix + f['name']
                 typ = f['type'].get('desugaredQualType', f['type']['qualType'])
                 result.append((path, re.sub(r'\([^)]* at [^)]*\)', '(anonymous)', typ)))

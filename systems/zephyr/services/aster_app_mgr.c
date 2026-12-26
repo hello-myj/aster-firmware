@@ -32,6 +32,7 @@ void aster_app_mgr_files_unlock(void)
 
 static aster_app_rec_t recs[ASTER_APP_MAX_RECS] __attribute__((section(".ext_ram.bss.app_recs")));
 static int nrecs;
+static uint32_t registry_generation;
 
 /* Protects recs[]/nrecs. Written by the ASTER worker thread (set_state /
  * note_start / note_mem / clear_aot, driven by the runtime) and by the
@@ -195,8 +196,7 @@ int aster_app_mgr_scan(void)
 
 	/* Rebuilding from disk must not post the app the runtime is running as
 	 * STOPPED: uninstall (which would then delete a live app's directory)
-	 * and start's EBUSY check both key off that state, and the runtime
-	 * holds a borrowed ctx->rec across the launch. The record state is
+	 * and start's EBUSY check both key off that state. The record state is
 	 * already the runtime's view of liveness (it is the only writer of
 	 * RUNNING/PAUSED), so snapshot what it owns and re-apply it to the
 	 * rebuilt record with the same id. V1 runs one app at a time, so at
@@ -212,6 +212,10 @@ int aster_app_mgr_scan(void)
 		}
 	}
 
+	/* Every rebuild invalidates in-flight payloads. A package with the same
+	 * ID and version may have been installed in the other code slot. */
+	if (!++registry_generation)
+		++registry_generation;
 	nrecs = 0;
 
 	struct fs_dirent ent;
@@ -219,7 +223,7 @@ int aster_app_mgr_scan(void)
 	 * installs cleanly disappears here -- see ASTER_MANIFEST_MAX */
 	char jbuf[ASTER_MANIFEST_MAX];
 	while (fs_readdir(&dir, &ent) == 0 && ent.name[0] && nrecs < ASTER_APP_MAX_RECS) {
-		if (ent.type != FS_DIR_ENTRY_DIR) {
+		if (ent.type != FS_DIR_ENTRY_DIR || !aster_pkg_id_valid(ent.name)) {
 			continue;
 		}
 		char base[128], code_dir[128];
@@ -249,6 +253,7 @@ int aster_app_mgr_scan(void)
 		memset(r, 0, sizeof(*r));
 		r->state = ASTER_APP_STATE_STOPPED;
 		r->code_slot = selected.slot;
+		r->generation = registry_generation;
 		/* Explicit, because 0 is ASTER_ORIENT_PORTRAIT: the memset above
 		 * would otherwise make every app in the list ask for portrait. */
 		r->want_orientation = ASTER_ORIENT_ANY;
@@ -296,6 +301,10 @@ int aster_app_mgr_scan(void)
 			continue;
 		}
 		r->perm_mask = aster_perm_mask(names, (uint32_t)pn);
+		if (aster_pkg_read_handlers(jbuf, r->perm_mask, &r->handlers)) {
+			nrecs--;
+			continue;
+		}
 		if (!r->name[0]) {
 			strncpy(r->name, r->id, sizeof(r->name) - 1);
 		}
@@ -581,6 +590,8 @@ int aster_app_mgr_read_manifest(const char *id, aster_manifest_t *m)
 	if (permissions < 0)
 		return ASTER_ECORRUPT;
 	m->permissions_n = (uint32_t)permissions;
+	if (aster_pkg_read_handlers(jbuf, aster_perm_mask(m->permissions, permissions), &m->handlers))
+		return ASTER_ECORRUPT;
 	{
 		char orient[16];
 

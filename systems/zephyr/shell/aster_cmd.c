@@ -523,18 +523,18 @@ static int cmd_app_stats(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "usage: aster app stats <id>");
 		return -EINVAL;
 	}
-	const aster_app_rec_t *r = aster_app_mgr_find(argv[1]);
-	if (!r) {
+	aster_app_rec_t r;
+	if (!aster_app_mgr_find_snapshot(argv[1], &r)) {
 		shell_error(sh, "no such app");
 		return -EINVAL;
 	}
-	shell_print(sh, "id=%s state=%s", r->id, state_str(r->state));
-	shell_print(sh, "mem: initial=%u max=%u stack=%u heap=%u peak=%u", r->mem_initial,
-	            r->mem_max, r->mem_stack, r->mem_heap, r->peak_mem);
-	aster_app_ctx_t *c = aster_app_current();
-	if (c && strcmp(c->id, r->id) == 0) {
-		shell_print(sh, "frames=%u fps=%u uptime=%lldms", c->frame_no, c->framerate,
-		            (long long)(k_uptime_get() - (int64_t)c->start_ms));
+	shell_print(sh, "id=%s state=%s", r.id, state_str(r.state));
+	shell_print(sh, "mem: initial=%u max=%u stack=%u heap=%u peak=%u", r.mem_initial,
+	            r.mem_max, r.mem_stack, r.mem_heap, r.peak_mem);
+	aster_app_stats_t stats;
+	if (aster_app_stats(r.id, &stats)) {
+		shell_print(sh, "frames=%u fps=%u uptime=%lldms", stats.frame_no, stats.framerate,
+		            (long long)(k_uptime_get() - (int64_t)stats.start_ms));
 	}
 	return 0;
 }
@@ -1147,7 +1147,7 @@ static int cmd_ui_touch_calibration(const struct shell *sh, size_t argc, char **
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	if (aster_app_current()) {
+	if (aster_runtime_power_busy()) {
 		shell_error(sh, "return to the desktop before calibration");
 		return -EBUSY;
 	}

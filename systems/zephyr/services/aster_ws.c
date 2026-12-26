@@ -192,7 +192,7 @@ static int ws_frame(struct ws_client *c, const struct aster_ws_frame *f)
     memcpy(c->assembly + c->assembly_length, f->data, f->length);
     c->assembly_length += f->length;
     if (f->fin) {
-        if (c->assembly_opcode == 1 && !aster_ws_utf8(c->assembly, c->assembly_length))
+        if (c->assembly_opcode == 1 && !aster_utf8_valid(c->assembly, c->assembly_length))
             return -EILSEQ;
         memcpy(c->message, c->assembly, c->assembly_length);
         c->message_length = c->assembly_length;
@@ -561,7 +561,7 @@ int aster_ws_svc_send(uint64_t owner, uint32_t handle, unsigned opcode, const vo
         return -EINVAL;
     if (n > ASTER_WS_MESSAGE_MAX)
         return -EMSGSIZE;
-    if ((!data && n) || (opcode == 1 && !aster_ws_utf8(data, n)))
+    if ((!data && n) || (opcode == 1 && !aster_utf8_valid(data, n)))
         return -EINVAL;
     if (k_mutex_lock(&ws_lock, K_NO_WAIT))
         return -EAGAIN;

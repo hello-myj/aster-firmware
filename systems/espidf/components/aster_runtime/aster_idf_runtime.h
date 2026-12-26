@@ -8,6 +8,7 @@ int aster_idf_run_queued_diagnostic(const char *path);
 #include <stdint.h>
 #include <stdbool.h>
 #include <aster/system.h>
+#include "aster_launch_state.h"
 /* Call before starting the VM; callbacks run synchronously on its owning task.
  * present must finish reading guest pixels before returning. */
 #define ASTER_IDF_MAX_TOUCH 5
@@ -37,7 +38,7 @@ int aster_idf_board_backlight(bool on, uint8_t level);
 
 void aster_idf_request_stop(void);
 int aster_idf_request_pause(bool pause);
-int aster_idf_run_installed(const char *path, const char *id, uint32_t permissions);
+int aster_idf_run_installed(const char *path, const aster_launch_transfer_t *request, uint32_t permissions);
 /* Trusted serial console only. No guest entry point. */
 int aster_idf_permissions_command(int argc, char **argv);
 
@@ -49,7 +50,9 @@ bool aster_idf_stop_is_requested(void);
 void aster_idf_check_watchdog(void);
 bool aster_idf_image_progress(void *previous_ms);
 void aster_idf_exit_current(int code);
-bool aster_idf_take_handoff(char out[64]);
+bool aster_idf_exit_pending(void);
+bool aster_idf_take_handoff(aster_launch_transfer_t *out);
+void aster_idf_begin_launch(const aster_launch_transfer_t *request);
 
 typedef struct {
     bool (*touch)(void *event);

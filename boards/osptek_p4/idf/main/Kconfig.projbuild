@@ -80,6 +80,33 @@ config ASTER_VENDOR_PUBKEY
     depends on ASTER_SIGNATURE_VERIFY
     default ""
 
+menu "Aster system update"
+config ASTER_SYSTEM_OTA
+    bool "Enable the trusted console's signed system updater"
+    depends on BOOTLOADER_APP_ROLLBACK_ENABLE && !BOOTLOADER_APP_ANTI_ROLLBACK
+    default n
+    help
+        Use only with a rollback-capable bootloader and two OTA slots.
+        Independent of application-package signature settings. No automatic
+        installs, no eFuse changes and no guest entry point.
+config ASTER_OTA_VERSION
+    int "System release sequence"
+    depends on ASTER_SYSTEM_OTA
+    range 1 2147483647
+    default 1
+config ASTER_OTA_PUBKEY
+    string "System P-256 public key (04 and 128 lowercase hex digits)"
+    depends on ASTER_SYSTEM_OTA
+    default ""
+    help
+        This public key must come from the system release authority.
+        An empty or malformed key disables installation.
+config ASTER_OTA_URL
+    string "Fixed HTTPS package URL (empty disables fetch)"
+    depends on ASTER_SYSTEM_OTA && ESP_HTTP_CLIENT_ENABLE_HTTPS && MBEDTLS_CERTIFICATE_BUNDLE
+    default ""
+endmenu
+
 config ASTER_P4_DUAL_CORE_RENDER
     bool "Split launcher pixel rows across both HP cores"
     default y

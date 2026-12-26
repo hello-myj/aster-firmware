@@ -23,6 +23,7 @@
 #include "fs.h"
 #include "kv.h"
 #include "appmgr.h"
+#include "launch.h"
 #include "sensor.h"
 #include "imu.h"
 #include "camera.h"

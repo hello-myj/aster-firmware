@@ -3,6 +3,7 @@
 #include "aster_versions.h"
 #include "aster_app_mgr.h"
 #include "aster_perms.h"
+#include "aster_shared_path.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -366,6 +367,10 @@ int aster_storage_sandbox(char *out, size_t n, const char *id, const char *app_p
 		if (app_path[3] == '\0' || app_path[4] == '\0') {
 			w = snprintf(out, n, "%s", ASTER_MOUNT_POINT);
 		} else {
+			/* Keep /aster/apps, system settings and private application data
+			 * outside the shared volume exposed to guests. */
+			if (!aster_sd_relative(app_path + 4))
+				return -EPERM;
 			w = snprintf(out, n, "%s%s", ASTER_MOUNT_POINT, app_path + 3);
 		}
 		if (w < 0 || (size_t)w >= n) {

@@ -3,6 +3,64 @@ import unittest
 from test_waveshare import ROOT,run_c
 
 class RuntimeFaults(unittest.TestCase):
+    def test_live_controls_drop_the_owner_lock_before_waiting(self):
+        s = (ROOT / 'systems/zephyr/runtime/aster_runtime.c').read_text()
+        controls = s[s.index('int aster_app_stop(const char *id)'):
+                     s.index('/* The worker can publish a successor')]
+        run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <aster/error.h>
+#define K_FOREVER -1
+#define K_MSEC(n) (n)
+#define LOG_INF(...) ((void)0)
+#define LOG_ERR(...) ((void)0)
+enum { ASTER_APP_STATE_RUNNING=1, ASTER_APP_STATE_PAUSED=2 };
+enum { ASTER_CTRL_NONE, ASTER_CTRL_PAUSE, ASTER_CTRL_RESUME };
+typedef struct {
+ char id[64]; bool cancel_handoff,quit,paused; unsigned state,pending_ctrl;
+ uint64_t start_ms; uint32_t frame_no,framerate;
+} aster_app_ctx_t;
+typedef struct {uint64_t start_ms; uint32_t frame_no,framerate; bool paused;} aster_app_stats_t;
+static aster_app_ctx_t *current;
+static int app_lock,owner_lock,worker_done,timeout;
+static void k_mutex_lock(int *lock,int wait){assert(!*lock && wait==K_FOREVER); *lock=1;}
+static void k_mutex_unlock(int *lock){assert(*lock); *lock=0;}
+static void aster_app_mgr_set_state(const char *id,unsigned state,int result) {
+ assert(owner_lock && app_lock && !strcmp(current->id,id) && current->state==state && !result);
+}
+static int k_sem_take(int *sem,int ms) {
+ assert(sem==&worker_done && ms==5000 && app_lock && !owner_lock);
+ assert(current->cancel_handoff && current->quit && !current->paused && !current->pending_ctrl);
+ if(timeout) return -1;
+ /* Model the worker retiring the slot before the waiter gets CPU time. */
+ current=NULL; return 0;
+}
+''' + controls + r'''
+int main(void) {
+ aster_app_ctx_t c={.id="app",.state=ASTER_APP_STATE_RUNNING,.frame_no=123,.framerate=42,.start_ms=77};
+ aster_app_stats_t snapshot;
+ assert(!aster_app_stats("app",&snapshot));
+ assert(aster_app_stop("app")==ASTER_ENOENT);
+ current=&c;
+ assert(aster_app_pause("foreign")==ASTER_ENOENT);
+ assert(!aster_app_pause("app") && c.pending_ctrl==ASTER_CTRL_PAUSE);
+ assert(aster_app_pause("app")==ASTER_ESTATE);
+ c.paused=true;
+ assert(aster_app_stats(NULL,&snapshot) && snapshot.paused && snapshot.frame_no==123);
+ assert(!aster_app_resume("app") && c.pending_ctrl==ASTER_CTRL_RESUME);
+ assert(!aster_app_stop("app") && !current);
+ assert(!aster_app_stats("app",&snapshot) && snapshot.start_ms==77);
+ assert(!app_lock && !owner_lock);
+ timeout=1; current=&c;
+ assert(aster_app_stop("app")==ASTER_ETIMEDOUT && current==&c);
+ assert(aster_app_pause("app")==ASTER_ESTATE && !app_lock && !owner_lock);
+ return 0;
+}
+''')
+
     def test_callbacks_disarm_budget_and_preserve_actual_trap_detail(self):
         s=(ROOT/'systems/zephyr/runtime/aster_runtime.c').read_text()
         call=s[s.index('static int call_fn('):s.index('/* ---------- event loop')]
@@ -61,7 +119,9 @@ int main(void){
 #define IS_ENABLED(x) (x)
 typedef struct {void *exec_env,*module_inst,*module,*img;} aster_app_ctx_t;
 static int files=1,sprites=1,frames=1,network=1,audio=1,env=1,instance=1,module=1,image=1,raster=1;
-static void aster_device_raster_release(void){assert(raster);raster--;}
+static int camera=1;
+static void aster_camera_stream_cleanup(void *inst){assert(inst&&camera);camera--;}
+static void aster_device_raster_release(void){assert(!camera&&raster);raster--;}
 static void aster_gfx_drop_all(void){sprites=0;}
 static void aster_native_frame_release(aster_app_ctx_t *ctx){(void)ctx;frames=0;}
 static void aster_native_release_network(aster_app_ctx_t *ctx){(void)ctx;assert(!frames);network=0;}

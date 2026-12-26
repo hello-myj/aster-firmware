@@ -70,6 +70,8 @@ const aster_device_ops_t aster_device_backend = {
 #endif
 #if defined(CONFIG_ASTER_CAMERA) && CONFIG_ASTER_CAMERA
  .cam_grab_rgb565=aster_plat_cam_grab_rgb565,
+ .cam_stream_start=aster_plat_cam_stream_start,
+ .cam_stream_stop=aster_plat_cam_stream_stop,
 #endif
 #if defined(CONFIG_ASTER_AUDIO) && CONFIG_ASTER_AUDIO
  .audio_play=aster_plat_audio_play,

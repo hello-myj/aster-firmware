@@ -272,6 +272,12 @@ int  aster_plat_cam_capture_rgb565(const char *path);
 /* One-shot capture into a caller buffer (>= w*h*2 bytes; ask aster_plat_cam_info
  * for w/h). */
 int  aster_plat_cam_grab_rgb565(uint8_t *dst, size_t dst_len);
+/* The producer owns pixels for the callback only. A failed start and any
+ * return from stop guarantee that no callback remains in flight. */
+typedef void (*aster_cam_sink_t)(void *ctx, const uint8_t *pixels, size_t len,
+                                 uint32_t timestamp_ms, int error);
+int aster_plat_cam_stream_start(aster_cam_sink_t sink, void *ctx);
+int aster_plat_cam_stream_stop(void);
 
 int  aster_plat_audio_play(const uint8_t *pcm, size_t size);
 int aster_plat_audio_capture_open(aster_audio_info_t *info);

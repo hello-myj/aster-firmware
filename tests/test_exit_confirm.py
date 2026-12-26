@@ -217,7 +217,7 @@ typedef struct {const char *name;} rec_t;
 typedef struct {
  bool quit,exit_clean,paused,lifecycle_paused,touch_suppressed;
  uint8_t touch_slots_down;
- const char *id;rec_t *rec;void *f_pause,*f_resume;
+ const char *id;rec_t rec;void *f_pause,*f_resume;
 } aster_app_ctx_t;
 #undef LOG_INF
 #define LOG_INF(...) ((void)printf(__VA_ARGS__))
@@ -277,7 +277,7 @@ static int call_fn(aster_app_ctx_t *ctx,void *fn,uint32_t argc,uint32_t *argv) {
             + code
             + r'''
 int main(void) {
- rec_t rec={"2048"};aster_app_ctx_t ctx={.id="aster.game.2048",.rec=&rec,.f_pause=(void*)1,.f_resume=(void*)2};
+ rec_t rec={"2048"};aster_app_ctx_t ctx={.id="aster.game.2048",.rec=rec,.f_pause=(void*)1,.f_resume=(void*)2};
  aster_touch_ui_reset(&runtime_touch_ui);
  queue_touch(ASTER_TOUCH_DOWN,1);gesture=ASTER_GEST_PANEL_UP;ui_service(&ctx);
  assert(requests==1 && modal && !ctx.quit && !ctx.exit_clean && !delivered && pauses==1);
@@ -293,7 +293,7 @@ int main(void) {
  /* A cancel button closes the sheet during LVGL pump. The next queued DOWN
   * must invoke resume before reaching the app, since resume clears controls. */
  modal=false;watch_order=false;aster_touch_ui_reset(&runtime_touch_ui);
- aster_app_ctx_t next={.id="aster.game.2048",.rec=&rec,.f_pause=(void*)1,.f_resume=(void*)2};
+ aster_app_ctx_t next={.id="aster.game.2048",.rec=rec,.f_pause=(void*)1,.f_resume=(void*)2};
  modal=true;next.touch_suppressed=true;queue_touch(ASTER_TOUCH_DOWN,1);ui_service(&next);
  assert(next.lifecycle_paused&&pauses==3);
  queue_touch(ASTER_TOUCH_UP,0);close_on_pump=true;ui_service(&next);
@@ -303,7 +303,7 @@ int main(void) {
 
  /* A lifecycle callback that stops the app must not continue pumping the
   * invalid guest environment during the same UI service call. */
- aster_app_ctx_t stopping={.id="aster.game.2048",.rec=&rec,.paused=true,
+ aster_app_ctx_t stopping={.id="aster.game.2048",.rec=rec,.paused=true,
   .f_pause=(void*)1,.f_resume=(void*)2};
  pause_exits=true;int prior_pumps=pumps;ui_service(&stopping);
  assert(stopping.quit&&pauses==4&&pumps==prior_pumps);

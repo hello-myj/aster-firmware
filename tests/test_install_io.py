@@ -28,7 +28,8 @@ int main(void){fresh_root();assert(!aster_pkg_install_bundle_progress("test.ast"
         manifest = header[header.index('typedef struct {'):header.index('} aster_manifest_t;') + len('} aster_manifest_t;')]
         limits = [line for line in header.splitlines() if line.startswith(
                   ('#define ASTER_ABI_TEXT_SIZE ', '#define ASTER_MAX_PERMISSIONS '))]
-        manifest = '\n'.join(limits + [manifest])
+        identity = (ROOT / 'common/package/aster_identity.h').read_text().replace('#pragma once', '')
+        manifest = '\n'.join(limits + [identity, manifest])
         bounds = decode[decode.index('bool aster_pkg_in_bounds('):decode.index('int aster_pkg_decode(')]
         installer = pkg[pkg.index('static int json_string_field('):]
         reader = manager[manager.index('static int read_manifest_at('):manager.index('/* Record fields')]
@@ -107,6 +108,7 @@ static void log_error(const char *fmt,...) {
 #define ASTER_MOUNT_POINT root
 #define ASTER_MUSIC_DIR "/music"
 #define ASTER_PERM_SD (1u << 3)
+#include "../common/package/aster_shared_path.h"
 struct fs_file_t {FILE *stream;char path[512];};
 struct fs_dir_t {DIR *dir;};
 struct fs_dirent {char name[256];unsigned type;size_t size;};
@@ -439,6 +441,10 @@ int main(void) {
 int main(void) {
  prepare_upgrade();assert(!aster_pkg_install_file("v3.ast"));
  char path[160],expected[160],base[128],slot[128];
+ assert(aster_storage_sandbox(path,sizeof(path),"test.app","/sd/AsTeR/apps",ASTER_PERM_SD)==-EPERM);
+ assert(aster_storage_sandbox(path,sizeof(path),"test.app","/sd/aster",ASTER_PERM_SD)==-EPERM);
+ assert(aster_storage_sandbox(path,sizeof(path),"test.app","/sd/./ASTER",ASTER_PERM_SD)==-EPERM);
+ assert(!aster_storage_sandbox(path,sizeof(path),"test.app","/sd/asteroid/test.nes",ASTER_PERM_SD));
  assert(!aster_storage_sandbox(path,sizeof(path),"test.app","/data/save.bin",0));
  snprintf(expected,sizeof(expected),"%s/test.app/data/save.bin",root);assert(!strcmp(path,expected));
  assert(!aster_storage_sandbox(path,sizeof(path),"test.app","/cache/persist.bin",0));

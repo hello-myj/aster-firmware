@@ -79,27 +79,39 @@ static int command(int argc, char **argv)
     return result ? 1 : 0;
 }
 
-void aster_idf_network_start(void)
+int aster_idf_network_start(void)
 {
     esp_err_t r = nvs_flash_init();
     if (r != ESP_OK) {
         ESP_LOGE(TAG, "NVS initialization: %s", esp_err_to_name(r));
-        return;
+        return r;
     }
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    r = esp_netif_init();
+    if (r == ESP_OK)
+        r = esp_event_loop_create_default();
+    if (r != ESP_OK) {
+        ESP_LOGE(TAG, "Network initialization: %s", esp_err_to_name(r));
+        return r;
+    }
     aster_idf_clock_init();
     station = esp_netif_create_default_wifi_sta();
     if (!station) {
         ESP_LOGE(TAG, "No station interface");
-        return;
+        return ESP_FAIL;
     }
     if (!esp_netif_create_default_wifi_ap()) {
         ESP_LOGE(TAG, "No hotspot interface");
-        return;
+        return ESP_FAIL;
     }
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, event, NULL));
+    r = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event, NULL);
+    if (r == ESP_OK)
+        r = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, event, NULL);
+    if (r != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi event registration: %s", esp_err_to_name(r));
+        return r;
+    }
+    /* Keep a diagnostic console available even if the Wi-Fi worker failed.
+     * The board still needs that failure for trial-boot admission. */
     int service = aster_idf_wifi_service_start(station);
     if (service)
         ESP_LOGE(TAG, "Wi-Fi service unavailable: %d", service);
@@ -115,12 +127,16 @@ void aster_idf_network_start(void)
     esp_console_dev_uart_config_t uart = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     r = esp_console_new_repl_uart(&uart, &config, &repl);
 #endif
-    if (r != ESP_OK) {
+    if (r != ESP_OK || !repl) {
         ESP_LOGE(TAG, "Console unavailable: %s", esp_err_to_name(r));
-        return;
+        return r != ESP_OK ? r : ESP_FAIL;
     }
     const esp_console_cmd_t cmd = {
         .command = "aster", .help = "Aster device commands", .func = command};
-    ESP_ERROR_CHECK(esp_console_cmd_register(&cmd));
-    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+    r = esp_console_cmd_register(&cmd);
+    if (r == ESP_OK)
+        r = esp_console_start_repl(repl);
+    if (r != ESP_OK)
+        ESP_LOGE(TAG, "Console startup: %s", esp_err_to_name(r));
+    return r != ESP_OK ? r : service;
 }

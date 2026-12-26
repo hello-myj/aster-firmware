@@ -652,22 +652,6 @@ static int copy_bundle_tree(const char *src, const char *dst, unsigned depth, un
 	return result;
 }
 
-static bool install_id_valid(const char *id)
-{
-	if (!id[0] || strstr(id, "..")) {
-		return false;
-	}
-	for (size_t i = 0; id[i]; i++) {
-		unsigned char c = (unsigned char)id[i];
-		bool alnum =
-		        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-		if (!alnum && (i == 0 || (c != '.' && c != '_' && c != '-'))) {
-			return false;
-		}
-	}
-	return true;
-}
-
 #ifdef CONFIG_ASTER_PKG_FAULT_INJECTION
 static void pkg_trace(const char *stage)
 {
@@ -752,7 +736,7 @@ static int pkg_install_locked(const char *src_path, const char *resources, const
 		return err;
 	}
 
-	if (!install_id_valid(m.id)) {
+	if (!aster_pkg_id_valid(m.id)) {
 		LOG_ERR("install: stage=parse operation=app-id invalid APP identifier");
 		aster_psram_free(img);
 		return ASTER_ECORRUPT;
@@ -1002,6 +986,20 @@ static int pkg_install_locked(const char *src_path, const char *resources, const
 	}
 	if (r >= 0) {
 		w += r;
+	}
+	if (r >= 0 && m.handlers.count) {
+		r = json_arr(line + w, ASTER_MANIFEST_MAX - w, "file_types",
+		             (const char *)m.handlers.file_types, sizeof(m.handlers.file_types[0]),
+		             m.handlers.count);
+		if (r >= 0)
+			w += r;
+	}
+	if (r >= 0 && m.handlers.input_method) {
+		r = snprintf(line + w, ASTER_MANIFEST_MAX - w, ",\"input_method\":true");
+		if (r < 0 || r >= (int)ASTER_MANIFEST_MAX - w)
+			r = -1;
+		else
+			w += r;
 	}
 	if (r >= 0 && m.supported_boards_n) {
 		r = json_arr(line + w, ASTER_MANIFEST_MAX - w, "supported_boards",

@@ -20,5 +20,6 @@ void aster_native_frame_release(aster_app_ctx_t *ctx);
 
 void aster_native_release_network(aster_app_ctx_t *ctx);
 void aster_native_release_audio_stream(aster_app_ctx_t *ctx);
+void aster_camera_stream_cleanup(wasm_module_inst_t inst);
 
 #endif

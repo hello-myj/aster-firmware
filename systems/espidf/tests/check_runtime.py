@@ -54,6 +54,7 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
         "-Werror",
         "-I" + str(out),
         "-I" + str(component),
+        "-I" + str(ROOT / "common/package"),
         "-I" + str(ROOT / "contract/include"),
         "-I" + str(ROOT / "modules/wamr/core/iwasm/include"),
         str(out / "main.c"),
@@ -452,6 +453,15 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
             for arg in wasm_command
         ]
         subprocess.run(service_command, check=True)
+        launch_wasm = out / "launch.wasm"
+        rejected = out / "reject.wasm"
+        for output in (launch_wasm, rejected):
+            command = list(service_command)
+            command[command.index(str(fixture / "services_app.c"))] = str(fixture / "launch_app.c")
+            command[command.index(str(service_wasm))] = str(output)
+            if output == rejected:
+                command.append("-DREJECT_INIT")
+            subprocess.run(command, check=True)
         service_runner = [
             (
                 str(fixture / "services_mock.c")
@@ -463,7 +473,8 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
         subprocess.run(service_runner, check=True)
         with tempfile.TemporaryDirectory(prefix="aster-idf-sd-") as sd:
             packages = []
-            for identity in ("test.services", "test.next"):
+            for identity, source in (("test.services", service_wasm), ("test.next", launch_wasm),
+                                     ("test.services", launch_wasm)):
                 manifest = json.dumps(
                     {
                         "id": identity,
@@ -472,10 +483,12 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
                         "product": "aster",
                         "target_id": "riscv",
                         "abi": {"min": abi_version().rsplit(".", 1)[0], "target": abi_version()},
-                        "permissions": ["fs", "kv", "appmgr"],
+                        "permissions": ["fs", "kv", "appmgr", "sd", "ipc", "ime"],
+                        "file_types": ["nes"] if identity == "test.next" else [],
+                        "input_method": identity == "test.next",
                     }
                 ).encode()
-                code = service_wasm.read_bytes()
+                code = source.read_bytes()
                 header = bytearray(64)
                 struct.pack_into(
                     "<4sHHIIIIIII",
@@ -492,11 +505,11 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
                     0,
                     0,
                 )
-                package = Path(sd) / (identity + ".ast")
+                package = Path(sd) / (identity + "-" + source.stem + ".ast")
                 package.write_bytes(header + manifest + code)
                 packages.append(str(package))
             subprocess.run(
-                [str(out / "services-runner"), str(service_wasm)] + packages,
+                [str(out / "services-runner"), str(service_wasm)] + packages + [str(rejected)],
                 check=True,
                 timeout=20,
                 env={**os.environ, "ASTER_TEST_SD_ROOT": sd},

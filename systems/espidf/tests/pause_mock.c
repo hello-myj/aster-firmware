@@ -26,7 +26,7 @@ int main(int argc, char **argv)
     aster_idf_clear_stop();
     if (pthread_create(&thread, NULL, control, NULL))
         return 2;
-    int r = aster_idf_run_installed(argv[1], "test.pause", 0);
+    int r = aster_idf_run_installed(argv[1], &(aster_launch_transfer_t){.id = "test.pause"}, 0);
     pthread_join(thread, NULL);
     if (r || failed || aster_idf_is_running())
         return 1;

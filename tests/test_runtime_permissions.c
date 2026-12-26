@@ -4,9 +4,7 @@
 #include <stdatomic.h>
 #include "files.c"
 #include "audio.c"
-#define guest apps_guest
 #include "apps.c"
-#undef guest
 #include "sandbox.inc"
 #define SVC_PCM 1
 static wasm_exec_env_t vm_owner;
@@ -104,7 +102,8 @@ static void begin(const char *id, unsigned mask, bool installed)
     stop_requested = record_cancelled = false;
     active_instance = (wasm_module_inst_t)memory;
     vm_owner = (wasm_exec_env_t)memory;
-    aster_idf_reset_handoff();
+    aster_idf_begin_launch(NULL);
+    launch_state.installed = installed;
     permissions_start_locked(id, installed, mask);
     instance_unlock();
 }
@@ -191,6 +190,8 @@ static void storage(void)
     assert(close_file(vm_owner, local) == ASTER_EBADF);
 }
 
+#include "launch_cases.inc"
+
 int main(void)
 {
     vm = pthread_self();
@@ -221,10 +222,11 @@ int main(void)
     storage();
     assert(!CMD("revoke", "alpha", "cli") && !CMD("revoke", "alpha", "kv"));
     assert(!aster_idf_has_permission(ASTER_PERM_CLI) && !aster_idf_has_permission(ASTER_PERM_KV));
-    strcpy(handoff, "beta");
+    strcpy(launch_state.transfer.id, "beta");
+    launch_state.pending = true;
     assert(!CMD("revoke", "alpha", "appmgr") && !CMD("grant", "alpha", "appmgr"));
     finish();
-    assert(!handoff[0] && closed_pcm == 2 && closed_net == 1);
+    assert(!launch_state.pending && !launch_state.transfer.id[0] && closed_pcm == 2 && closed_net == 1);
     begin("beta", ASTER_PERM_KV, true);
     assert(!CMD("permissions", "beta") && CMD("grant", "alpha", "kv") == ASTER_ENOENT);
     assert(!aster_idf_has_permission(ASTER_PERM_FS | ASTER_PERM_KV));
@@ -252,5 +254,6 @@ int main(void)
     begin("alpha", 0xff, false);
     assert(CMD("permissions", "alpha") == ASTER_ESTATE);
     finish();
+    launch_cases();
     return 0;
 }

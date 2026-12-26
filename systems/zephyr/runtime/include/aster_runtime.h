@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "aster_app_mgr.h"
+#include "aster_launch_state.h"
 #include "aster_gfx_frame.h"
 
 #define ASTER_SURFACE_MAX 4
@@ -48,8 +49,9 @@ typedef struct {
 
 typedef struct aster_app_ctx {
 	char id[64];
-	aster_app_rec_t *rec; /* app record (stable, owned by app_mgr; ctx_load
-			     * may downgrade has_aot on corrupt-AOT fallback) */
+	aster_app_rec_t rec; /* immutable launch metadata, independent of subsequent rescans */
+	aster_launch_state_t launch;
+	volatile bool cancel_handoff;
 	/* WAMR objects */
 	void    *module;      /* wasm_module_t  */
 	void    *module_inst; /* wasm_module_inst_t */
@@ -108,12 +110,15 @@ int  aster_app_start(const char *id);
 int  aster_app_stop(const char *id);
 int  aster_app_pause(const char *id);
 int  aster_app_resume(const char *id);
-aster_app_ctx_t *aster_app_current(void);
-bool aster_runtime_power_busy(void);
+typedef struct {
+	uint64_t start_ms;
+	uint32_t frame_no, framerate;
+	bool paused;
+} aster_app_stats_t;
 
-/* ABI 1.2 handoff (called from appmgr native on the worker thread): marks
- * the current app to quit and arranges `id` to launch after teardown. */
-int  aster_runtime_handoff(const char *id);
+/* Read from non-VM threads without borrowing the worker-owned context. */
+bool aster_app_stats(const char *id, aster_app_stats_t *out);
+bool aster_runtime_power_busy(void);
 
 /* Enqueue `id` for startup on the UI worker without waiting for init.
  * Used by launcher callbacks and the system workqueue launch policy.

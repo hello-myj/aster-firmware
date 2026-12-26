@@ -50,8 +50,14 @@ static int32_t dispatch_domain(unsigned domain, SVC_PARAMS)
     if ((route == ASTER_OP_aster_audio_record || route == ASTER_OP_aster_audio_capture_open ||
          route == ASTER_OP_aster_audio_capture_read) && !SVC_PERMISSION(env, ASTER_PERM_MIC))
         return ASTER_EPERM;
-    if (route == ASTER_OP_aster_cam_read && !SVC_PERMISSION(env, ASTER_PERM_CAMERA))
+    if ((route == ASTER_OP_aster_cam_read ||
+         (sid == ASTER_SVC_CAMERA_STREAM && route != ASTER_OP_aster_cam_stream_close)) &&
+        !SVC_PERMISSION(env, ASTER_PERM_CAMERA)) {
+#ifdef SVC_CAM_REVOKE
+        SVC_CAM_REVOKE(env);
+#endif
         return ASTER_EPERM;
+    }
 #endif
     if (sid >= 3)
         return service_invoke(SVC_ARGS);

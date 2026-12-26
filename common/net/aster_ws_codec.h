@@ -2,6 +2,7 @@
 #ifndef ASTER_WS_CODEC_H
 #define ASTER_WS_CODEC_H
 #include "aster_http_codec.h"
+#include "../include/aster_utf8.h"
 #define ASTER_WS_MESSAGE_MAX 4096u
 #define ASTER_WS_WIRE_MAX (ASTER_WS_MESSAGE_MAX + 10u)
 #define ASTER_WS_HANDSHAKE_MAX 2048u
@@ -28,6 +29,5 @@ int aster_ws_decode(const uint8_t *wire, size_t length, struct aster_ws_frame *o
 /* Each client frame uses a fresh caller-supplied cryptographic random mask. */
 int aster_ws_encode(uint8_t *out, size_t capacity, unsigned opcode, bool fin, const void *data,
                     size_t length, const uint8_t mask[4]);
-bool aster_ws_utf8(const void *data, size_t length);
 int aster_ws_close_check(const void *data, size_t length);
 #endif

@@ -28,7 +28,10 @@ extern "C" {
 	X(12, TIMERS, aster_sys_call, 0x6u) \
 	X(13, WIFI, aster_net_call, 0x1feu) \
 	X(14, RASTER, aster_gfx_call, 0xeu) \
-	X(15, INPUT, aster_hw_call, 0x6u)
+	X(15, INPUT, aster_hw_call, 0x6u) \
+	X(16, LAUNCH, aster_sys_call, 0x1eu) \
+	X(17, CAMERA_STREAM, aster_hw_call, 0x1eu) \
+	X(18, IME, aster_sys_call, 0xeu)
 #define ASTER_DOMAIN_MAP(X) \
 	X(aster_sys_call) \
 	X(aster_storage_call) \

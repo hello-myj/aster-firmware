@@ -76,6 +76,11 @@ void aster_idf_exit_current(int code)
     exit_code = code;
 }
 
+bool aster_idf_exit_pending(void)
+{
+    return exited || aster_idf_stop_is_requested();
+}
+
 static atomic_bool stop_requested;
 static atomic_bool pause_requested;
 static atomic_int stop_reason;
@@ -276,8 +281,7 @@ static int32_t system_info(wasm_exec_env_t env, uint32_t off, uint32_t size)
 static void app_exit(wasm_exec_env_t env, int32_t code)
 {
     (void)env;
-    exited = 1;
-    exit_code = code;
+    aster_idf_exit_current(code);
 }
 
 static int32_t set_framerate(wasm_exec_env_t env, uint32_t rate)
@@ -345,6 +349,8 @@ static const service_fn_t services[] = {
     [ASTER_SVC_INPUT] = aster_idf_svc_graphics,
 #ifdef ESP_PLATFORM
     [ASTER_SVC_APPS] = aster_idf_svc_apps,
+    [ASTER_SVC_LAUNCH] = aster_idf_svc_apps,
+    [ASTER_SVC_IME] = aster_idf_svc_apps,
     [ASTER_SVC_FILES] = aster_idf_svc_files,
     [ASTER_SVC_IMAGES] = aster_idf_svc_images,
 #ifndef ASTER_IDF_HOST_TEST
@@ -374,7 +380,8 @@ static int32_t service_invoke(SVC_PARAMS)
      * reaches a safe point. Keep permission-bearing resources on the owner. */
     if (env != vm_owner && (sid == ASTER_SVC_FILES || sid == ASTER_SVC_IMAGES ||
         sid == ASTER_SVC_NETWORK || sid == ASTER_SVC_WIFI || sid == ASTER_SVC_AUDIO ||
-        sid == ASTER_SVC_APPS || route == ASTER_OP_aster_cli_exec || route == ASTER_OP_aster_cam_read))
+        sid == ASTER_SVC_APPS || sid == ASTER_SVC_LAUNCH || sid == ASTER_SVC_IME ||
+        route == ASTER_OP_aster_cli_exec || route == ASTER_OP_aster_cam_read))
         return ASTER_EPERM;
 #endif
     return services[sid](SVC_ARGS);
@@ -452,8 +459,9 @@ static int call(wasm_module_inst_t instance, wasm_exec_env_t env, const char *na
     return 1;
 }
 
-static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned frame_limit)
+static int run_wasm(const char *path, const aster_launch_transfer_t *request, uint32_t perms, unsigned frame_limit)
 {
+    const char *id = request ? request->id : NULL;
 #ifndef ESP_PLATFORM
     (void)id;
     (void)perms;
@@ -531,16 +539,6 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
             free(bytes);
             return 2;
         }
-        for (const char *p = manifest.id; *p; p++)
-            if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-                  (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.')) {
-                free(bytes);
-                return 2;
-            }
-        if (manifest.id[0] == '.' || strstr(manifest.id, "..")) {
-            free(bytes);
-            return 2;
-        }
         snprintf(identity, sizeof(identity), "%s", manifest.id);
         uint32_t declared = aster_perm_mask(manifest.permissions, manifest.permissions_n);
         perms = id ? perms & declared : declared;
@@ -573,8 +571,7 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         return 2;
     }
 #ifdef ESP_PLATFORM
-    extern void aster_idf_reset_handoff(void);
-    aster_idf_reset_handoff();
+    aster_idf_begin_launch(request);
 #endif
     char error[256] = {0};
     bool aot_image = wasm_size >= 4 && !memcmp(wasm_bytes, "\0aot", 4);
@@ -711,11 +708,15 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
         goto cleanup;
     if (args[0] != ASTER_OK) {
         fprintf(stderr, "aster_app_init rejected launch: %d\n", (int)(int32_t)args[0]);
-        result = exited ? exit_code : 1;
+        result = 1; /* An earlier handoff cannot turn a failed init into success. */
         goto cleanup;
     }
+    if (exited)
+        goto guest_stop;
     if (!call(instance, env, "aster_app_start", 0, args))
         goto cleanup;
+    if (exited)
+        goto guest_stop;
     /* module_malloc may invoke an application-provided allocator. */
     if (!begin_callback())
         goto cleanup;
@@ -875,6 +876,7 @@ static int run_wasm(const char *path, const char *id, uint32_t perms, unsigned f
 #endif
         vTaskDelay(ticks ? ticks : 1);
     }
+guest_stop:
     if (!call(instance, env, "aster_app_stop", 0, args))
         goto cleanup;
     if (!call(instance, env, "aster_app_destroy", 0, args))
@@ -931,7 +933,14 @@ int aster_idf_run_queued_diagnostic(const char *path)
     return run_wasm(path, NULL, 0, 600);
 }
 
-int aster_idf_run_installed(const char *path, const char *id, uint32_t permissions)
+int aster_idf_run_installed(const char *path, const aster_launch_transfer_t *request, uint32_t permissions)
 {
-    return run_wasm(path, id, permissions, 0);
+    if (!request || !request->id[0] || !memchr(request->id, 0, sizeof(request->id)))
+        return ASTER_EINVAL;
+    int result = run_wasm(path, request, permissions, 0);
+#ifdef ESP_PLATFORM
+    if (result || aster_idf_stop_is_requested())
+        aster_idf_begin_launch(NULL);
+#endif
+    return result;
 }

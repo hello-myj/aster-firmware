@@ -26,6 +26,10 @@
 #include "aster_network.h"
 #include "aster_idf_wifi.h"
 #include "aster_idf_apps.h"
+#if CONFIG_ASTER_SYSTEM_OTA
+#include "aster_idf_update.h"
+#include "aster_app_mgr.h"
+#endif
 #include "aster_power.h"
 #include "storage.h"
 #include "transfer.h"
@@ -478,6 +482,9 @@ static int read_touch_frame(aster_idf_touch_point_t points[ASTER_IDF_MAX_TOUCH])
 
 void app_main(void)
 {
+#if CONFIG_ASTER_SYSTEM_OTA
+    aster_idf_update_boot_begin();
+#endif
 #if CONFIG_ASTER_OSPTEK_USB_STORAGE
     osptek_usb_storage_register();
 #endif
@@ -497,6 +504,9 @@ void app_main(void)
         heap_caps_malloc(480 * 480 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!pixels) {
         ESP_LOGE(TAG, "Cannot allocate RGB565 test image");
+#if CONFIG_ASTER_SYSTEM_OTA
+        aster_idf_update_boot_check(false);
+#endif
         return;
     }
     const uint16_t bars[] = {0xf800, 0x07e0, 0x001f, 0xffff, 0x0000, 0xffe0};
@@ -558,8 +568,22 @@ void app_main(void)
     aster_idf_set_app_command(aster_idf_apps_command);
     /* Touch reset (GPIO6, shared with C5 boot) must precede Hosted startup.
      * Hosted controls the companion reset through GPIO54. */
-    aster_idf_network_start();
+    int network = aster_idf_network_start();
+    if (network)
+        ESP_LOGW(TAG, "Network or console startup failed: %d", network);
     int transfer = aster_idf_transfer_register();
     if (transfer)
         ESP_LOGW(TAG, "Serial package transfer unavailable: %d", transfer);
+#if CONFIG_ASTER_SYSTEM_OTA
+    const aster_idf_update_guard_t guard = {
+        .apps_busy = aster_idf_apps_busy,
+        .files_lock = aster_app_mgr_files_lock,
+        .files_unlock = aster_app_mgr_files_unlock,
+    };
+    int updater = aster_idf_update_register(&guard);
+    if (updater)
+        ESP_LOGE(TAG, "System updater unavailable: %d", updater);
+    aster_idf_update_boot_check(!apps && !audio && !network && !transfer && !updater && io.touch_frame &&
+                                scanout && __atomic_load_n(&panel_scans, __ATOMIC_RELAXED));
+#endif
 }

@@ -52,6 +52,8 @@ typedef struct {
 	bool            unsupported_board;
 	uint64_t        required_features;
 	uint32_t        perm_mask;  /* ASTER_PERM_x (from manifest permissions[]) */
+	aster_pkg_handlers_t handlers;
+	uint32_t        generation; /* registry scan epoch, shared by all records */
 	aster_app_state_t state;
 	uint32_t        last_error;
 	uint32_t        start_count;
@@ -74,9 +76,7 @@ int  aster_app_mgr_count(void);
 /* Borrowed view of a record in the fixed recs[] array. The pointer is only
  * valid until the next scan()/install()/uninstall(): scan rewrites every
  * record and uninstall compacts the array, so no slot is pinned. Copy the
- * fields you need before such a call. (aster_runtime.c instead keeps
- * ctx->rec for the lifetime of the app it runs -- that is why a registry
- * change must never target a live record.) */
+ * fields you need before such a call. The VM owns a per-launch snapshot. */
 const aster_app_rec_t *aster_app_mgr_get(int idx);
 const aster_app_rec_t *aster_app_mgr_find(const char *id);
 /* Serialize code-version changes with launch reservations and uninstall.

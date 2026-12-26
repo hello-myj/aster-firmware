@@ -1,11 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Permission model (ABI 1.2).
- *
- * A manifest's `permissions` array is parsed into a bitmask at install and
- * scan time; the runtime hard-gates each API family on it (ASTER_EPERM when
- * absent). 1.2 turned permissions from "informational" into enforced; V1
- * apps that used an API without declaring it must add the declaration
- * (all in-tree samples do).
+ * Shared package and runtime permission bits. SDK metadata is generated
+ * from these definitions. Reject unknown or repeated names on install.
  */
 #ifndef ASTER_PERMS_H
 #define ASTER_PERMS_H
@@ -23,6 +18,8 @@
 #define ASTER_PERM_PCM     (1u << 7)
 #define ASTER_PERM_MIC     (1u << 8)
 #define ASTER_PERM_CAMERA  (1u << 9)
+#define ASTER_PERM_IPC     (1u << 10)
+#define ASTER_PERM_IME     (1u << 11)
 
 /* Map a permission token to its bit (0 if unknown). */
 static inline uint32_t aster_perm_bit(const char *name)
@@ -47,6 +44,8 @@ static inline uint32_t aster_perm_bit(const char *name)
 	if (!strcmp(name, "pcm")) return ASTER_PERM_PCM;
 	if (!strcmp(name, "mic")) return ASTER_PERM_MIC;
 	if (!strcmp(name, "camera")) return ASTER_PERM_CAMERA;
+	if (!strcmp(name, "ipc")) return ASTER_PERM_IPC;
+	if (!strcmp(name, "ime")) return ASTER_PERM_IME;
 	return 0;
 }
 

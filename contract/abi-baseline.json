@@ -8,7 +8,8 @@
     ],
     "aster_hw_call": [
       7,
-      15
+      15,
+      17
     ],
     "aster_media_call": [
       2,
@@ -26,7 +27,9 @@
       3,
       4,
       6,
-      12
+      12,
+      16,
+      18
     ]
   },
   "fields": {
@@ -91,6 +94,24 @@
       "state": "unsigned int",
       "underruns": "unsigned int",
       "version": "unsigned int"
+    },
+    "aster_cam_frame_t": {
+      "dropped": "unsigned int",
+      "sequence": "unsigned int",
+      "timestamp_ms": "unsigned int"
+    },
+    "aster_cam_stream_status_t": {
+      "format": "unsigned int",
+      "frame_bytes": "unsigned int",
+      "height": "unsigned int",
+      "last_error": "int",
+      "latest": "aster_cam_frame_t",
+      "latest.dropped": "unsigned int",
+      "latest.sequence": "unsigned int",
+      "latest.timestamp_ms": "unsigned int",
+      "max_fps": "unsigned int",
+      "ready": "unsigned int",
+      "width": "unsigned int"
     },
     "aster_display_info_t": {
       "app_height": "unsigned int",
@@ -188,6 +209,10 @@
       "size": "unsigned int",
       "version": "unsigned int"
     },
+    "aster_handler_t": {
+      "id": "char[64]",
+      "name": "char[40]"
+    },
     "aster_http_status_t": {
       "certificate_flags": "unsigned int",
       "content_length": "unsigned long long",
@@ -256,6 +281,16 @@
       "max_points": "unsigned int",
       "size": "unsigned int",
       "version": "unsigned int"
+    },
+    "aster_launch_t": {
+      "data": "uint8_t[256]",
+      "kind": "unsigned int",
+      "length": "unsigned int",
+      "limit": "unsigned int",
+      "path": "char[160]",
+      "sender": "char[64]",
+      "text": "char[256]",
+      "token": "unsigned int"
     },
     "aster_mqtt_message_t": {
       "data": "uint8_t[1024]",
@@ -729,10 +764,10 @@
   "header_sha256": {
     "app.h": "e5cfe6001e0f869fe6251732d050d606981f2097ac182b13781031d78cfa543a",
     "appmgr.h": "cfccf0091328d3455aba6a6ce93d9d82b0f430b848e33b525888b909943f512d",
-    "aster.h": "2370c0f9a7260bf53563cbe62a8c6a95eb6842c854e7c6a812c22f3ed3c99710",
+    "aster.h": "ab81f5b2c22d8f4080f9a97de5c515279df5cdac4fb7b149a552ac533c99aeac",
     "audio.h": "a862dc4896bb365231efe867926b9c9c5238b26b0b6f3243c40ce59204f27c24",
     "audio_stream.h": "ac247e420a6130658f822244e107f764c790ff093477b3f23e1c2df739e16ea1",
-    "camera.h": "be15d6b10ecee150507ba7e0a7b9ba5c27d4cef17f2f67c2a3443bf715709885",
+    "camera.h": "de4d854673be46c0af293c97ee83b665a8c60d82beaefdc6b43d2c9dab7952c3",
     "cli.h": "cb2f5f4b9a5424d2e869b3538d6dfd354ddf17d5122e99d9baf2b8b55452623f",
     "display.h": "f33bff0dad648c48cd1d690ba813bb1ebedb253a387f275cf557f4f075a4a31b",
     "error.h": "095cad1e162847d6f3287bc2df114a7b00e115ce030b1975504277f15adc8f32",
@@ -747,13 +782,14 @@
     "imu.h": "f377d37e90fa83ec65b4dfca99fc642be357b20870e8b17d6bd98f8bb4514c57",
     "input.h": "f74b40792d3ff09901003ee67220c293519db23c2721543d17048dbf55b451a7",
     "kv.h": "acac78b3d9f07f2ac9d5c14fa5d4080f3ac5567598bbbe4331e5b311e6a09546",
+    "launch.h": "e4419d43fe4a79e0be507a29596e1bd5db66b33e1b51d0f6e9a414a9d8e3eb13",
     "log.h": "a6b59d34c318c0e3eb16d1896eda4dbba1b9113d9aa17930dcbcb0292b4f9c2b",
     "mqtt.h": "84a1755c77c4c2b31ae1db7951a52b309c9119dcd7f15ae6992b4b2f1b920f8a",
     "net.h": "44c0d84cf05d06d339b3dddee02d80c24c14815286ce1dd69177921870bfd84b",
     "network.h": "cf530f18a62216dd09a5b440977dfc7cb9abf19866e747524938e187e4dec767",
     "player.h": "82c2a0862cef80a7547c89bda5c03eaca4c163f34876db2e29cadfac24fc87eb",
     "sensor.h": "3062a19b82bb97de24135ebbc943ea64ce29f0d5c6d0b0097eaaebe29303f58f",
-    "services.h": "b30874aa7e6c5c2d4910c718dacdb54a9318742d7ebde9d66d9d3ef2f376d672",
+    "services.h": "eb5bff4895bce6b1acba7cbce8c9a9cf52597ad9f56f4d208cb8c8c47666c500",
     "surface.h": "0e4121bcc4efb41a5e2b2fbd98d2091af5419b49ceb67c988e1234f0ea5d4910",
     "system.h": "8b5f15de18309d03c0132976a199786221da2a32433e5dcd5ec6db51585a37d4",
     "time.h": "eeacfef105be91753f2aac3fdfa43d71d3dea72d83dc1a677200ba916699b295",
@@ -967,6 +1003,22 @@
       "argc": 2,
       "route": 459014
     },
+    "aster_cam_stream_close": {
+      "argc": 1,
+      "route": 1114372
+    },
+    "aster_cam_stream_open": {
+      "argc": 2,
+      "route": 1114369
+    },
+    "aster_cam_stream_read": {
+      "argc": 4,
+      "route": 1114370
+    },
+    "aster_cam_stream_status": {
+      "argc": 2,
+      "route": 1114371
+    },
     "aster_cli_exec": {
       "argc": 4,
       "route": 196865
@@ -978,6 +1030,14 @@
     "aster_display_get_info": {
       "argc": 3,
       "route": 590086
+    },
+    "aster_file_handler": {
+      "argc": 4,
+      "route": 1048834
+    },
+    "aster_file_open": {
+      "argc": 4,
+      "route": 1048835
     },
     "aster_fs_close": {
       "argc": 1,
@@ -1059,6 +1119,18 @@
       "argc": 2,
       "route": 459010
     },
+    "aster_ime_commit": {
+      "argc": 2,
+      "route": 1179907
+    },
+    "aster_ime_list": {
+      "argc": 2,
+      "route": 1179905
+    },
+    "aster_ime_request": {
+      "argc": 4,
+      "route": 1179906
+    },
     "aster_img_probe": {
       "argc": 4,
       "route": 655617
@@ -1087,6 +1159,10 @@
       "argc": 2,
       "route": 983298
     },
+    "aster_ipc_send": {
+      "argc": 4,
+      "route": 1048836
+    },
     "aster_kv_delete": {
       "argc": 2,
       "route": 524558
@@ -1098,6 +1174,10 @@
     "aster_kv_set": {
       "argc": 4,
       "route": 524556
+    },
+    "aster_launch_read": {
+      "argc": 2,
+      "route": 1048833
     },
     "aster_net_cancel": {
       "argc": 1,
@@ -1305,6 +1385,8 @@
     "camera": 512,
     "cli": 64,
     "fs": 1,
+    "ime": 2048,
+    "ipc": 1024,
     "kv": 2,
     "mic": 256,
     "net": 32,
@@ -1350,9 +1432,15 @@
     "aster_audio_stream_write": "int32_t (uint32_t, const void *, uint32_t)",
     "aster_cam_info": "int32_t (uint32_t *, uint32_t *)",
     "aster_cam_read": "int32_t (uint8_t *, uint32_t)",
+    "aster_cam_stream_close": "int32_t (aster_handle_t)",
+    "aster_cam_stream_open": "int32_t (uint32_t, aster_handle_t *)",
+    "aster_cam_stream_read": "int32_t (aster_handle_t, uint8_t *, uint32_t, aster_cam_frame_t *)",
+    "aster_cam_stream_status": "int32_t (aster_handle_t, aster_cam_stream_status_t *)",
     "aster_cli_exec": "int32_t (const char *, uint32_t, char *, uint32_t)",
     "aster_display_count": "int32_t (void)",
     "aster_display_get_info": "int32_t (uint32_t, aster_display_info_t *, uint32_t)",
+    "aster_file_handler": "int32_t (const char *, uint32_t, uint32_t, aster_handler_t *)",
+    "aster_file_open": "int32_t (const char *, uint32_t, const char *, uint32_t)",
     "aster_fs_close": "int32_t (aster_handle_t)",
     "aster_fs_closedir": "int32_t (aster_handle_t)",
     "aster_fs_dir_next": "int32_t (aster_handle_t, char *, uint32_t, uint32_t *)",
@@ -1375,6 +1463,9 @@
     "aster_gfx_text_w": "int32_t (uint32_t, const char *, uint32_t)",
     "aster_gyro_read": "int32_t (float *, uint32_t)",
     "aster_hw_call": "int32_t (uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)",
+    "aster_ime_commit": "int32_t (const char *, uint32_t)",
+    "aster_ime_list": "int32_t (uint32_t, aster_handler_t *)",
+    "aster_ime_request": "int32_t (const char *, uint32_t, uint32_t, uint32_t)",
     "aster_img_probe": "int32_t (const char *, uint32_t, aster_img_info_t *, uint32_t)",
     "aster_img_render": "int32_t (const char *, uint32_t, aster_img_render_args_t *, uint32_t)",
     "aster_imu_get_info": "int32_t (aster_imu_info_t *, uint32_t)",
@@ -1382,9 +1473,11 @@
     "aster_input_get_info": "int32_t (aster_input_info_t *, uint32_t)",
     "aster_input_keys_state": "int32_t (uint32_t, uint32_t)",
     "aster_input_touch": "int32_t (uint32_t, uint32_t)",
+    "aster_ipc_send": "int32_t (const char *, uint32_t, const void *, uint32_t)",
     "aster_kv_delete": "int32_t (const char *, uint32_t)",
     "aster_kv_get": "int32_t (const char *, uint32_t, void *, uint32_t)",
     "aster_kv_set": "int32_t (const char *, uint32_t, const void *, uint32_t)",
+    "aster_launch_read": "int32_t (aster_launch_t *, uint32_t)",
     "aster_log": "void (uint32_t, const char *, uint32_t)",
     "aster_media_call": "int32_t (uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)",
     "aster_net_call": "int32_t (uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)",
@@ -1465,6 +1558,7 @@
     "constant:ASTER_AUDIO_STREAM_PAUSED": 3,
     "constant:ASTER_AUDIO_STREAM_PLAYING": 2,
     "constant:ASTER_AUDIO_STREAM_WRITE_MAX": 2048,
+    "constant:ASTER_CAM_MAX_FPS": 30,
     "constant:ASTER_CLI_COMMAND_MAX": 96,
     "constant:ASTER_CLI_OUTPUT_MIN": 192,
     "constant:ASTER_EABI": -13,
@@ -1638,6 +1732,12 @@
     "constant:ASTER_IMU_GYRO_VALID": 2,
     "constant:ASTER_INPUT_KEYS": 2,
     "constant:ASTER_INPUT_TOUCH": 1,
+    "constant:ASTER_LAUNCH_BYTES": 256,
+    "constant:ASTER_LAUNCH_FILE": 1,
+    "constant:ASTER_LAUNCH_IME_REQUEST": 3,
+    "constant:ASTER_LAUNCH_IME_RESULT": 4,
+    "constant:ASTER_LAUNCH_MESSAGE": 2,
+    "constant:ASTER_LAUNCH_PATH": 160,
     "constant:ASTER_LOG_DEBUG": 0,
     "constant:ASTER_LOG_ERROR": 3,
     "constant:ASTER_LOG_FATAL": 4,
@@ -1778,6 +1878,7 @@
     "constant:ASTER_SURFACE_F_SCALE_FIT": 2,
     "constant:ASTER_SVC_APPS": 4,
     "constant:ASTER_SVC_AUDIO": 5,
+    "constant:ASTER_SVC_CAMERA_STREAM": 17,
     "constant:ASTER_SVC_CLOCK": 6,
     "constant:ASTER_SVC_CORE": 1,
     "constant:ASTER_SVC_DEVICES": 7,
@@ -1785,7 +1886,9 @@
     "constant:ASTER_SVC_FILES": 8,
     "constant:ASTER_SVC_GRAPHICS": 9,
     "constant:ASTER_SVC_IMAGES": 10,
+    "constant:ASTER_SVC_IME": 18,
     "constant:ASTER_SVC_INPUT": 15,
+    "constant:ASTER_SVC_LAUNCH": 16,
     "constant:ASTER_SVC_LOG": 3,
     "constant:ASTER_SVC_MAJOR": 1,
     "constant:ASTER_SVC_NETWORK": 11,
@@ -1941,6 +2044,34 @@
     "field:aster_audio_stream_status_t:underruns:size": 4,
     "field:aster_audio_stream_status_t:version:offset": 4,
     "field:aster_audio_stream_status_t:version:size": 4,
+    "field:aster_cam_frame_t:dropped:offset": 8,
+    "field:aster_cam_frame_t:dropped:size": 4,
+    "field:aster_cam_frame_t:sequence:offset": 0,
+    "field:aster_cam_frame_t:sequence:size": 4,
+    "field:aster_cam_frame_t:timestamp_ms:offset": 4,
+    "field:aster_cam_frame_t:timestamp_ms:size": 4,
+    "field:aster_cam_stream_status_t:format:offset": 8,
+    "field:aster_cam_stream_status_t:format:size": 4,
+    "field:aster_cam_stream_status_t:frame_bytes:offset": 12,
+    "field:aster_cam_stream_status_t:frame_bytes:size": 4,
+    "field:aster_cam_stream_status_t:height:offset": 4,
+    "field:aster_cam_stream_status_t:height:size": 4,
+    "field:aster_cam_stream_status_t:last_error:offset": 36,
+    "field:aster_cam_stream_status_t:last_error:size": 4,
+    "field:aster_cam_stream_status_t:latest.dropped:offset": 32,
+    "field:aster_cam_stream_status_t:latest.dropped:size": 4,
+    "field:aster_cam_stream_status_t:latest.sequence:offset": 24,
+    "field:aster_cam_stream_status_t:latest.sequence:size": 4,
+    "field:aster_cam_stream_status_t:latest.timestamp_ms:offset": 28,
+    "field:aster_cam_stream_status_t:latest.timestamp_ms:size": 4,
+    "field:aster_cam_stream_status_t:latest:offset": 24,
+    "field:aster_cam_stream_status_t:latest:size": 12,
+    "field:aster_cam_stream_status_t:max_fps:offset": 16,
+    "field:aster_cam_stream_status_t:max_fps:size": 4,
+    "field:aster_cam_stream_status_t:ready:offset": 20,
+    "field:aster_cam_stream_status_t:ready:size": 4,
+    "field:aster_cam_stream_status_t:width:offset": 0,
+    "field:aster_cam_stream_status_t:width:size": 4,
     "field:aster_display_info_t:app_height:offset": 48,
     "field:aster_display_info_t:app_height:size": 4,
     "field:aster_display_info_t:app_width:offset": 44,
@@ -2105,6 +2236,10 @@
     "field:aster_gfx_frame_control_t:size:size": 4,
     "field:aster_gfx_frame_control_t:version:offset": 4,
     "field:aster_gfx_frame_control_t:version:size": 4,
+    "field:aster_handler_t:id:offset": 0,
+    "field:aster_handler_t:id:size": 64,
+    "field:aster_handler_t:name:offset": 64,
+    "field:aster_handler_t:name:size": 40,
     "field:aster_http_status_t:certificate_flags:offset": 32,
     "field:aster_http_status_t:certificate_flags:size": 4,
     "field:aster_http_status_t:content_length:offset": 48,
@@ -2215,6 +2350,22 @@
     "field:aster_input_info_t:size:size": 4,
     "field:aster_input_info_t:version:offset": 4,
     "field:aster_input_info_t:version:size": 4,
+    "field:aster_launch_t:data:offset": 80,
+    "field:aster_launch_t:data:size": 256,
+    "field:aster_launch_t:kind:offset": 0,
+    "field:aster_launch_t:kind:size": 4,
+    "field:aster_launch_t:length:offset": 4,
+    "field:aster_launch_t:length:size": 4,
+    "field:aster_launch_t:limit:offset": 12,
+    "field:aster_launch_t:limit:size": 4,
+    "field:aster_launch_t:path:offset": 80,
+    "field:aster_launch_t:path:size": 160,
+    "field:aster_launch_t:sender:offset": 16,
+    "field:aster_launch_t:sender:size": 64,
+    "field:aster_launch_t:text:offset": 80,
+    "field:aster_launch_t:text:size": 256,
+    "field:aster_launch_t:token:offset": 8,
+    "field:aster_launch_t:token:size": 4,
     "field:aster_mqtt_message_t:data:offset": 152,
     "field:aster_mqtt_message_t:data:size": 1024,
     "field:aster_mqtt_message_t:flags:offset": 20,
@@ -2995,6 +3146,10 @@
     "type:aster_audio_state_t:size": 32,
     "type:aster_audio_stream_status_t:align": 8,
     "type:aster_audio_stream_status_t:size": 56,
+    "type:aster_cam_frame_t:align": 4,
+    "type:aster_cam_frame_t:size": 12,
+    "type:aster_cam_stream_status_t:align": 4,
+    "type:aster_cam_stream_status_t:size": 40,
     "type:aster_display_info_t:align": 8,
     "type:aster_display_info_t:size": 56,
     "type:aster_error_t:align": 4,
@@ -3015,6 +3170,8 @@
     "type:aster_gfx_op_t:size": 4,
     "type:aster_handle_t:align": 4,
     "type:aster_handle_t:size": 4,
+    "type:aster_handler_t:align": 1,
+    "type:aster_handler_t:size": 104,
     "type:aster_http_status_t:align": 8,
     "type:aster_http_status_t:size": 56,
     "type:aster_icon_hdr_t:align": 4,
@@ -3029,6 +3186,8 @@
     "type:aster_imu_sample_t:size": 48,
     "type:aster_input_info_t:align": 4,
     "type:aster_input_info_t:size": 20,
+    "type:aster_launch_t:align": 4,
+    "type:aster_launch_t:size": 336,
     "type:aster_log_level_t:align": 4,
     "type:aster_log_level_t:size": 4,
     "type:aster_mqtt_message_t:align": 4,

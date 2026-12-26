@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 #include "aster_pkg_format.h"
+#include "aster_perms.h"
 #include "aster_bytes.h"
 #include <aster/system.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+
+static const char *find_key(const char *json, const char *key);
 
 static void report(const aster_pkg_policy_t *policy, bool error, const char *format, ...)
 {
@@ -97,7 +100,7 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 		asl = aster_le32(img + 68);
 	}
 
-	if (!aster_pkg_in_bounds(mo, ml, size, hdr_size) || ml == 0) {
+	if (!aster_pkg_in_bounds(mo, ml, size, hdr_size) || !ml || ml > 65536 || memchr(img + mo, 0, ml)) {
 		return ASTER_ECORRUPT;
 	}
 	if (!aster_pkg_in_bounds(wo, wl, size, hdr_size) || wl < 8) {
@@ -140,9 +143,18 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 	 * here: it would turn every package that never mentioned an orientation
 	 * into one that asked for portrait. */
 	m->orientation = ASTER_ORIENT_ANY;
-	int err = 0;
-	err |= aster_json_str(jbuf, "id", m->id, sizeof(m->id)) ? 0 : ASTER_ECORRUPT;
-	err |= aster_json_str(jbuf, "name", m->name, sizeof(m->name)) ? 0 : ASTER_ECORRUPT;
+	/* IDs are literal ASCII. Never truncate an overlong package name to
+	 * another installed application's storage or handoff identity. */
+	const char *id = find_key(jbuf, "id");
+	if (id)
+		id += strspn(id, " \t\r\n");
+	int id_len = aster_json_str(jbuf, "id", m->id, sizeof(m->id));
+	if (!id || id_len <= 0 || memcmp(id + 1, m->id, (size_t)id_len) ||
+	    id[1 + id_len] != '"' || !aster_pkg_id_valid(m->id)) {
+		policy->release(jbuf);
+		return ASTER_ECORRUPT;
+	}
+	aster_json_str(jbuf, "name", m->name, sizeof(m->name));
 	aster_pkg_read_description(jbuf, m->description);
 	aster_json_str(jbuf, "version", m->version, sizeof(m->version));
 
@@ -175,7 +187,8 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 	m->supported_boards_n = (uint32_t)boards;
 	m->optional_n = aster_json_str_array(jbuf, "optional", m->optional, 8);
 	int permissions = aster_pkg_read_permissions(jbuf, m->permissions);
-	if (permissions < 0) {
+	if (permissions < 0 || aster_pkg_read_handlers(jbuf, aster_perm_mask(m->permissions, permissions),
+	                                             &m->handlers)) {
 		policy->release(jbuf);
 		return ASTER_ECORRUPT;
 	}
@@ -217,10 +230,6 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 		return ASTER_EABI;
 	}
 	policy->release(jbuf);
-
-	if (m->id[0] == 0) {
-		return ASTER_ECORRUPT;
-	}
 
 	if (!aster_pkg_abi_allowed(policy->abi_version, m->abi_min, m->abi_target)) {
 		report(policy, true, "abi mismatch: rebuild with matching SDK (min %s, target %s)",
@@ -305,22 +314,47 @@ void aster_pkg_norm_category(const char *src, char *dst, size_t n)
 
 static const char *find_key(const char *json, const char *key)
 {
-	char pat[40];
-	if (snprintf(pat, sizeof(pat), "\"%s\"", key) >= (int)sizeof(pat)) {
-		return NULL;
-	}
-	const char *p = json;
-	while ((p = strstr(p, pat)) != NULL) {
-		const char *q = p + strlen(pat);
-		while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') {
-			q++;
+	/* Only object members at depth one are visible. In particular, metadata,
+	 * string contents and nested objects cannot supply permission fields.
+	 * A duplicated requested key returns an invalid value instead of granting
+	 * the first or the last occurrence. */
+	const char *value = NULL;
+	size_t length = strlen(key);
+	const char *p = json + strspn(json, " \t\r\n");
+	if (*p++ != '{')
+		return "";
+	unsigned depth = 1;
+	while (*p && depth) {
+		char c = *p++;
+		if (c == '{' || c == '[') {
+			depth++;
+		} else if (c == '}' || c == ']') {
+			depth--;
+		} else if (c == '"') {
+			const char *name = p;
+			while (*p && *p != '"') {
+				if (*p == '\\' && p[1])
+					p++;
+				p++;
+			}
+			if (!*p)
+				return "";
+			size_t n = (size_t)(p++ - name);
+			if (depth != 1)
+				continue;
+			p += strspn(p, " \t\r\n");
+			if (*p != ':')
+				continue;
+			if (memchr(name, '\\', n))
+				return ""; /* Escape sequences are not used in Aster field names. */
+			if (n == length && !memcmp(name, key, n)) {
+				if (value)
+					return "";
+				value = p + 1;
+			}
 		}
-		if (*q == ':') {
-			return q + 1;
-		}
-		p = q;
 	}
-	return NULL;
+	return depth || p[strspn(p, " \t\r\n")] ? "" : value;
 }
 
 int aster_json_str(const char *json, const char *key, char *out, size_t n)
@@ -490,7 +524,47 @@ int aster_pkg_read_requires(const char *json, char names[8][24])
 
 int aster_pkg_read_permissions(const char *json, char names[ASTER_MAX_PERMISSIONS][24])
 {
-	return read_id_list(json, "permissions", (char *)names, sizeof(names[0]), ASTER_MAX_PERMISSIONS);
+	int count = read_id_list(json, "permissions", (char *)names, sizeof(names[0]), ASTER_MAX_PERMISSIONS);
+	uint32_t seen = 0;
+	for (int i = 0; i < count; i++) {
+		uint32_t bit = aster_perm_bit(names[i]);
+		if (!bit || (seen & bit))
+			return -1;
+		seen |= bit;
+	}
+	return count;
+}
+
+int aster_pkg_read_handlers(const char *json, uint32_t permissions, aster_pkg_handlers_t *out)
+{
+	memset(out, 0, sizeof(*out));
+	int n = read_id_list(json, "file_types", (char *)out->file_types, sizeof(out->file_types[0]), 8);
+	const uint32_t file_bits = ASTER_PERM_FS | ASTER_PERM_SD;
+	if (n < 0 || (n && (permissions & file_bits) != file_bits))
+		return ASTER_ECORRUPT;
+	for (int i = 0; i < n; i++) {
+		const char *ext = out->file_types[i];
+		if (ext[strspn(ext, "abcdefghijklmnopqrstuvwxyz0123456789")])
+			return ASTER_ECORRUPT;
+		for (int j = 0; j < i; j++)
+			if (!strcmp(ext, out->file_types[j]))
+				return ASTER_ECORRUPT;
+	}
+	out->count = (uint8_t)n;
+	const char *p = find_key(json, "input_method");
+	if (!p)
+		return ASTER_OK;
+	p += strspn(p, " \t\r\n");
+	if (!strncmp(p, "true", 4) && (permissions & ASTER_PERM_IME)) {
+		out->input_method = true;
+		p += 4;
+	} else if (!strncmp(p, "false", 5)) {
+		p += 5;
+	} else {
+		return ASTER_ECORRUPT;
+	}
+	p += strspn(p, " \t\r\n");
+	return *p == ',' || *p == '}' ? ASTER_OK : ASTER_ECORRUPT;
 }
 
 int aster_pkg_read_boards(const char *json, char boards[8][40])

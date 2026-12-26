@@ -44,6 +44,7 @@ class RuntimePermissions(unittest.TestCase):
             log = subprocess.check_output([exe], timeout=10, text=True)
             self.assertIn('app=alpha declared=0xff effective=0x7f pending=0x80', log)
             self.assertIn('app=beta declared=0x02 effective=0x02 pending=0x00', log)
+            self.assertIn('PASS launch sessions, IPC, IME, generation, file handlers and revocation', log)
 
     def test_cli_cannot_manage_permissions(self):
         fixture = (ROOT / 'tests/fixtures/app_cli.c').read_text()

@@ -14,6 +14,7 @@
 ## 开发与验证
 
 - [服务 ABI 5.0 设计](docs/service-abi.zh-CN.md)记录六个入口、服务协商、资源句柄和实时 PCM 的工作方式。
+- [平台服务](docs/platform-services.zh-CN.md)说明文件关联、应用消息和可安装输入法的交接过程。另见[相机流](docs/camera-stream.zh-CN.md)、[离线 OTA 验证](docs/system-update.zh-CN.md)和[P4 引导诊断](docs/p4-boot-analysis.zh-CN.md)。
 - [回调与异常回收](docs/runtime-recovery.md)区分 P4C5 和 Zephyr 的中断策略。
 - [运行期权限](docs/runtime-permissions.zh-CN.md)和[触摸注入](docs/touch-injection.zh-CN.md)提供串口回归入口。触摸注入只在启用调试选项的镜像中开放。
 
