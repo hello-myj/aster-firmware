@@ -48,7 +48,11 @@ def main():
     parser.add_argument("command", choices=["menuconfig", "build", "flash", "config"])
     parser.add_argument("--config", type=Path, help="Use a separate hardware selection file")
     parser.add_argument("--build-dir", type=Path, help="Use a separate build directory")
+    parser.add_argument("--release-version", default="", help="Set the system version for a release build (X.Y.Z)")
     args = parser.parse_args()
+    if args.release_version and (args.command != "build" or
+                                 not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.release_version)):
+        parser.error("--release-version requires build and a version in X.Y.Z format")
     selected_config = args.config.resolve() if args.config else CONFIG
     build_dir = args.build_dir.resolve() if args.build_dir else BUILD
     if args.command == "menuconfig":
@@ -73,7 +77,8 @@ def main():
         config.write_config(str(CONFIG))
     cmd = ["west", "build", "-d", str(build_dir), "-b", selected["build"]["board"],
            "-p", "auto", str(ROOT), "--", f"-DPython3_EXECUTABLE={sys.executable}",
-           f"-DASTER_USER_CONFIG={selected_config}"]
+           f"-DASTER_USER_CONFIG={selected_config}",
+           f"-DASTER_RELEASE_VERSION={args.release_version}"]
     result = subprocess.call(cmd, cwd=ROOT)
     if result == 0:
         from check_target import check

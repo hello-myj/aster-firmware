@@ -76,10 +76,16 @@ int aster_http_tls_new(struct aster_http_tls **out, uint64_t owner,
                        uint32_t handle, const char *host, const char *pem,
                        size_t pem_length, struct aster_http_tls_report *report)
 {
+#if defined(__ZEPHYR__) && defined(CONFIG_SNTP)
+    int rc = aster_time_wait_for_sync(&report->clock_deadline_ms);
+    if (rc)
+        return rc;
+#else
     aster_time_info_t now;
     int rc = aster_time_read(&now);
     if (rc || !(now.flags & ASTER_TIME_FLAG_SYNCED))
         return -ENODATA;
+#endif
     if (k_mutex_lock(&aster_crypto_lock, K_NO_WAIT))
         return -EAGAIN;
     struct aster_http_tls *t = aster_psram_alloc(sizeof(*t));

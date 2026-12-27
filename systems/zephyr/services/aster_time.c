@@ -24,7 +24,6 @@
 LOG_MODULE_REGISTER(aster_time, LOG_LEVEL_INF);
 
 static atomic_t s_time_synced;
-static atomic_t s_sync_error = ATOMIC_INIT(-EAGAIN);
 
 #ifdef CONFIG_SNTP
 #define TIME_SYNC_TIMEOUT_MS 4000
@@ -40,6 +39,26 @@ static atomic_t s_time_busy;
 static struct k_work_delayable s_time_sync_work;
 static struct k_work s_time_reap;
 static struct net_mgmt_event_callback s_time_net_cb;
+
+/* DHCP can finish while the boot-time DNS attempt is still failing. A new
+ * secure connection must not wait for the one-minute background retry.
+ * The transport worker is the only caller and never sleeps here. */
+int aster_time_wait_for_sync(int64_t *deadline_ms)
+{
+	static int64_t next_request_ms;
+	if (atomic_get(&s_time_synced))
+		return 0;
+	int64_t now = k_uptime_get();
+	if (!*deadline_ms)
+		*deadline_ms = now + 3 * TIME_SYNC_TIMEOUT_MS;
+	if (now >= *deadline_ms)
+		return -ENODATA;
+	if (now >= next_request_ms && !atomic_get(&s_time_busy)) {
+		next_request_ms = now + TIME_SYNC_TIMEOUT_MS;
+		k_work_reschedule(&s_time_sync_work, K_NO_WAIT);
+	}
+	return -EAGAIN;
+}
 
 static void time_sync_thread(void *a, void *b, void *c)
 {
@@ -70,7 +89,6 @@ static void time_sync_thread(void *a, void *b, void *c)
 		err = sys_clock_settime(SYS_CLOCK_REALTIME, &ts);
 	}
 
-	atomic_set(&s_sync_error, err);
 	if (err == 0) {
 		atomic_set(&s_time_synced, 1);
 		LOG_INF("wall clock synchronized (%lld UTC)", (long long)ntp.seconds);

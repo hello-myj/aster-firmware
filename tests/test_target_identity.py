@@ -7,6 +7,24 @@ from check_target import check
 
 
 class TargetIdentity(unittest.TestCase):
+    def test_release_version_is_explicit_and_cleared_on_the_next_build(self):
+        from unittest.mock import patch
+        import firmware
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = ["firmware.py", "build", "--config", str(ROOT / "config/default.conf"),
+                    "--build-dir", directory]
+            with patch.object(firmware, "load_kconfig"), patch("check_target.check"), \
+                    patch.object(firmware.subprocess, "call", return_value=0) as build:
+                for version, extra in [("5.0.0", ["--release-version", "5.0.0"]), ("", [])]:
+                    with patch.object(sys, "argv", args + extra):
+                        self.assertEqual(firmware.main(), 0)
+                    self.assertIn("-DASTER_RELEASE_VERSION=" + version, build.call_args.args[0])
+                with patch.object(sys, "argv", args + ["--release-version", "5.0.0-dev"]), \
+                        patch("sys.stderr"), self.assertRaises(SystemExit):
+                    firmware.main()
+                self.assertEqual(build.call_count, 2)
+
     def test_idf_same_cpu_distinct_boards_and_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory)

@@ -1,27 +1,33 @@
-# Aster 4.7.0 空白 SD 卡离线准备
+# Aster 5.0.0 空白 SD 卡离线安装指南
 
-本次离线包包含 Aster 商城 0.3.6，要求固件 4.7.0。已安装 0.3.4 或 0.3.5 的设备可在商城的「设置 → 商城更新」中升级，无需重新制卡。
+在电脑上下载与开发板匹配的 ZIP 和固件。每张卡只用一个 ZIP。复制文件和首次启动可以离线完成。浏览商城、下载应用或更新时需要联网。
 
-先在能联网的电脑或其他设备下载一个 ZIP。之后复制文件、插卡和首次启动都可以离线完成。每张卡只用一包。
-
-| 开发板 | 离线 SD 卡包 | 配套烧录镜像 |
+| 开发板 | 离线 SD 包 | 配套完整固件 |
 | --- | --- | --- |
-| 鱼鹰光电 P4C5，ST7102 480×480，P4 v3.x | `aster-sd-4.7.0-riscv.zip` | `aster-firmware-4.7.0-osptek-p4-st7102.bin` |
-| FAKE POD NANO PRO，ESP32-S31，460×460 | `aster-sd-4.7.0-riscv.zip` | `aster-firmware-4.7.0-fakepod-s31.bin` |
-| 立创 ESP32-S3 实战派 | `aster-sd-4.7.0-xtensa.zip` | `aster-firmware-4.7.0-lckfb-s3.bin` |
+| 鱼鹰光电 P4C5，P4 v3.x，ST7102，480×480 | `aster-sd-5.0.0-riscv.zip` | `aster-firmware-5.0.0-osptek-p4-st7102.bin` |
+| FAKE POD NANO PRO，ESP32-S31，460×460 | `aster-sd-5.0.0-riscv.zip` | `aster-firmware-5.0.0-fakepod-s31.bin` |
+| 立创实战派 ESP32-S3，240×320 | `aster-sd-5.0.0-xtensa.zip` | `aster-firmware-5.0.0-lckfb-s3.bin` |
 
-## 复制到卡
+P4C5 和 FAKE POD 可以共用 RISC-V 离线包。每款开发板的固件都不同，烧录前请核对板型。可用 Windows PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 或 Linux 的 `sha256sum 文件名` 核对同一发行页的 `SHA256SUMS.txt`。
 
-1. 准备一张设备可读的 FAT32 空卡，留出至少 100 MiB 可用空间。已在用的卡若能正常开机，可以照常保留；空卡包用于首次初始化，直接覆盖旧卡上的商城目录可能影响已经安装的版本。
-2. 在电脑上完整解压对应的 ZIP。把解压得到的整个 `aster` 文件夹复制到 SD 卡根目录，包含以点开头的文件和目录。在 Windows 盘符为 `F:` 时，应看到 `F:\aster\fonts\ui_16.cpfont` 和 `F:\aster\apps\aster.store\.v0\app.aot`。避免多套一层解压目录。
-3. 安全弹出 SD 卡，关机插卡再开机。固件识别字体和已安装商城后进入桌面。此时可以离线使用系统；浏览商城目录和下载其他 APP 时再连接 Wi-Fi。
-4. 如果仍进首次设置，先核对包与开发板的对应关系、卡格式、目录层级，以及 `aster/apps/aster.store/.active0` 和 `.v0` 是否复制完整。这个离线包针对新卡；中断过在线初始化的旧卡应从原向导继续，已有存档请先保留。
+## 使用空卡
 
-## 包中有什么
+1. 准备一张开发板支持的 FAT32 空卡，至少留出 100 MiB 可用空间。游戏、音乐等内容需要额外空间。
+2. 在电脑上完整解压 ZIP。将其中的整个 `aster` 文件夹复制到卡根目录。务必保留以点开头的目录和文件。固件 BIN 通过烧录工具写入开发板，无需复制到卡上。
+3. 核对卡根目录下的 `aster/fonts/ui_16.cpfont`、`aster/apps/aster.store/.active0` 和 `aster/apps/aster.store/.v0/app.aot`。若多套了一层解压目录，请调整层级。
+4. 安全弹出 SD 卡。开发板关机后插卡，用配套的 5.0.0 固件启动。桌面应出现 Aster 商城 0.3.11。需要下载应用时，在设置中连接 Wi‑Fi，再打开商城。
+5. 若仍进入首次设置，请复查架构、FAT32 格式、目录层级和隐藏文件是否完整。曾中断初始化的卡应按设备恢复提示处理。
 
-- `aster/fonts/` 含 12、14、16、18、20、24、28、32、40、48 px 十份 CPFont 系统字体，两种架构使用相同字体。
-- `aster/apps/aster.store/` 是已经安装的 Aster 商城 0.3.6，包含当前架构的 AOT、清单、图标、包文件和有效槽记录。鱼鹰与 FAKE POD 可共用该 SD 包，两块板的固件镜像各自独立。
-- `licenses/` 保存字体和商城的来源、许可说明。商城默认连接 Aster 公共 OBS 源。音乐、游戏和个人存档按需另行添加。
-- 下载后的 ZIP 或 BIN 可与同一 Release 中 `SHA256SUMS.txt` 对照。Windows 运行 `Get-FileHash 文件名 -Algorithm SHA256`，Linux 运行 `sha256sum 文件名`。
+## 使用已有卡
 
-[固件及资源下载](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v4.7.0) · [商城源码](https://github.com/hello-myj/aster-apps/tree/e4723e56fdd49f1e806531fdf53968759db074d1/AppStore)
+- 本包用于空卡。原有 ABI 5 设备能够正常进入桌面并打开商城时，可继续使用原卡。请勿直接覆盖已有的 `aster/apps` 或商城目录，以免混用新旧槽记录。
+- 从 ABI 4 升级时，先保留原卡或备份重要文件和存档。推荐另用空卡按上面的步骤初始化，之后再复制个人共享文件。旧应用需安装 ABI 5 对应版本，存档能否迁移取决于具体应用。
+- 旧版商城与 ABI 5 固件不兼容。仅修改下载源无法升级应用二进制文件。
+
+## 包含内容
+
+- 十份 CPFont 系统字体，字号为 12、14、16、18、20、24、28、32、40、48 px。
+- 已安装的 Aster 商城 0.3.11，包括本架构的 AOT 程序、WASM、图标、安装清单和有效槽记录。默认目录为 [ABI 5 独立源](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json)。
+- `licenses/` 内含字体、商城和开发库的来源及许可说明。
+
+[固件与离线包](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0) · [商城源码](https://github.com/hello-myj/aster-apps/tree/6fd5d25ed51d399e07d5e062aeffaf616aaad636/AppStore) · [对应的源码归档](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/releases/obs-abi5-20261227-first/aster-apps-abi5-source.zip)

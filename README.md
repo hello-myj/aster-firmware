@@ -1,8 +1,10 @@
 # Aster Firmware
 
-当前 ABI 为 5.0.0。此开发分支使用系统、存储、硬件、图形、音视频和网络六个 WASM 入口。SDK 保留类型化的 C API。应用按 CPU 架构重编，固件按开发板构建。详见[服务协议、权限和验证方法](docs/service-abi.zh-CN.md)。
+当前 ABI 为 5.0.0。系统、存储、硬件、图形、音视频和网络共使用六个 WASM 入口。SDK 保留类型化的 C API。应用按 CPU 架构重编，固件按开发板构建。详见[服务协议、权限和验证方法](docs/service-abi.zh-CN.md)。
 
-**迁移提示**　此分支尚未发布。现有 4.x 安装包须用配套 SDK 重新编译和安装。旧版商城及离线卡包不适用于此构建，切换前保存原设备镜像和应用数据。
+**[下载固件 5.0.0](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0)** · [空白 SD 卡离线安装指南](docs/offline-sd.zh-CN.md) · [版本说明](release/NOTES.md)
+
+从 4.x 升级时，请先保留重要数据。原应用需要用 ABI 5 SDK 重编或从新商城安装。系统使用[独立的 ABI 5 商城源](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json)，旧设备可继续使用原来的源。
 
 ## 选择开发板
 
@@ -34,7 +36,7 @@ python tools/firmware.py build
 python tools/firmware.py flash
 ```
 
-两块 ESP-IDF 板各自使用对应版本的 IDF 环境和独立构建目录，命令见上方板级说明。已发布的预编译镜像及适用板型见 [固件 Release](https://github.com/hello-myj/aster-firmware/releases)。
+Zephyr 正式构建可以用 `python tools/firmware.py build --release-version 5.0.0` 指定设备信息页的版本号。后续常规构建会清除该参数，显示当前标签或开发提交。两块 ESP-IDF 板各自使用对应版本的 IDF 环境和独立构建目录，命令见上方板级说明。
 
 ## 首次开机与应用安装
 

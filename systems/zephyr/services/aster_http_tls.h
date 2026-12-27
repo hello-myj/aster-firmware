@@ -7,6 +7,9 @@ struct aster_http_tls;
 struct aster_http_tls_report {
     int error, transport_error;
     uint32_t verify;
+#if defined(__ZEPHYR__) && defined(CONFIG_SNTP)
+    int64_t clock_deadline_ms;
+#endif
 };
 /* All operations are worker-only, nonblocking when the crypto lock is busy.
  * CA must remain valid until free. Setup failure leaves no partial context. */

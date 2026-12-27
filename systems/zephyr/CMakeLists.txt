@@ -14,9 +14,19 @@ target_sources(app PRIVATE ${ASTER_COMMON_ROOT}/audio/aster_player_service.c)
 target_sources(app PRIVATE ${ASTER_COMMON_DEPLOY})
 target_sources(app PRIVATE ${ASTER_COMMON_NETWORK_PORT} ${ASTER_ROOT}/systems/shared/port/network.c)
 target_compile_definitions(app PRIVATE ASTER_DIRTY_CAP=${CONFIG_ASTER_GFX_DIRTY_REGIONS})
-execute_process(COMMAND git describe --always --tags --dirty --match "firmware-v*"
-    WORKING_DIRECTORY "${ASTER_ROOT}"
-    OUTPUT_VARIABLE ASTER_BUILD_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(ASTER_RELEASE_VERSION)
+  if(NOT ASTER_RELEASE_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+    message(FATAL_ERROR "Expected ASTER_RELEASE_VERSION in X.Y.Z format")
+  endif()
+  set(ASTER_BUILD_VERSION "${ASTER_RELEASE_VERSION}")
+else()
+  execute_process(COMMAND git describe --always --tags --dirty --match "firmware-v*"
+      WORKING_DIRECTORY "${ASTER_ROOT}"
+      OUTPUT_VARIABLE ASTER_BUILD_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  # Commits after a release use their own revision, never a previous release's number.
+  string(REGEX REPLACE "^firmware-v.+-[0-9]+-g" "dev-" ASTER_BUILD_VERSION "${ASTER_BUILD_VERSION}")
+  string(REGEX REPLACE "^firmware-v" "" ASTER_BUILD_VERSION "${ASTER_BUILD_VERSION}")
+endif()
 if(ASTER_BUILD_VERSION)
   target_compile_definitions(app PRIVATE "ASTER_BUILD_VERSION=\"${ASTER_BUILD_VERSION}\"")
 endif()

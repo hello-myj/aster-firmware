@@ -6,6 +6,40 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WifiRecovery(unittest.TestCase):
+    def test_tls_defers_until_sync_without_extending_deadlines(self):
+        service = ROOT / 'systems/zephyr/services'
+        source = (service / 'aster_time.c').read_text()
+        tls = (service / 'aster_http_tls.c').read_text()
+        self.assertLess(tls.index('aster_time_wait_for_sync('), tls.index('mbedtls_ssl_init('))
+        gate = source[source.index('int aster_time_wait_for_sync('):source.index('static void time_sync_thread(')]
+        run_c(r'''
+#include <assert.h>
+#include <stdint.h>
+#include <errno.h>
+#define TIME_SYNC_TIMEOUT_MS 4000
+#define K_NO_WAIT 0
+static int s_time_synced, s_time_busy, s_time_sync_work, queued;
+static int64_t now;
+static int64_t k_uptime_get(void) {return now;}
+static int atomic_get(int *flag) {return *flag;}
+static void k_work_reschedule(int *w, int delay) {assert(w==&s_time_sync_work && !delay);queued++;}
+''' + gate + r'''
+int main(void) {
+    int64_t first=0, second=0;
+    s_time_busy=1;
+    assert(aster_time_wait_for_sync(&first)==-EAGAIN && queued==0);
+    s_time_busy=0;
+    for (now=100; now<4100; now+=5)
+        assert(aster_time_wait_for_sync(&first)==-EAGAIN && queued==1);
+    assert(aster_time_wait_for_sync(&second)==-EAGAIN && queued==2);
+    assert(first==12000 && second==16100);
+    now=12000;
+    assert(aster_time_wait_for_sync(&first)==-ENODATA && queued==2);
+    s_time_synced=1;
+    assert(!aster_time_wait_for_sync(&second) && queued==2);
+}
+''')
+
     def test_scan_queue_with_small_libc_heap(self):
         memory = (ROOT / 'systems/zephyr/core/aster_mem.h').read_text()
         kernel = memory[memory.index('static inline void *aster_net_stack_alloc'):
