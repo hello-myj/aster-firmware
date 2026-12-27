@@ -30,7 +30,6 @@ static struct {
     const void *source;
     uint8_t *detail;
     uint16_t color;
-    uint8_t first[18], last[18];
 } prepared[5];
 
 void aster_flux_draw_forget(const void *source)
@@ -49,10 +48,10 @@ void aster_flux_draw_prepare(const void *source, uint32_t stride)
     aster_flux_draw_forget(source);
     for (unsigned i = 0; i < 5; i++)
         if (!prepared[i].source) {
-            uint8_t *map = aster_os_alloc_external(45 * 140 + 102);
+            uint8_t *map = aster_os_alloc_external(45 * 140 + 18 * 45);
             if (!map)
                 return;
-            memset(map, 0, 45 * 140 + 102);
+            memset(map, 0, 45 * 140 + 18 * 45);
             uint16_t color = *(const uint16_t *)source;
             for (unsigned y = 0; y < 139; y++) {
                 const uint16_t *a = (const uint16_t *)((const uint8_t *)source + y * stride);
@@ -60,20 +59,19 @@ void aster_flux_draw_prepare(const void *source, uint32_t stride)
                 for (unsigned x = 0; x < 359; x++)
                     if (a[x] != color || a[x + 1] != color || b[x] != color || b[x + 1] != color) {
                         map[y * 45 + x / 8] |= 1u << (x & 7);
-                        unsigned tile = (y / 8) * 45 + x / 8;
-                        map[45 * 140 + tile / 8] |= 1u << (tile & 7);
+                        map[45 * 140 + (y / 8) * 45 + x / 8] = 1;
                     }
             }
-            for (unsigned band = 0; band < 18; band++) {
-                prepared[i].first[band] = 45;
-                prepared[i].last[band] = 0;
-                for (unsigned col = 0; col < 45; col++) {
-                    unsigned tile = band * 45 + col;
-                    if (map[45 * 140 + tile / 8] & (1u << (tile & 7))) {
-                        if (prepared[i].first[band] == 45)
-                            prepared[i].first[band] = col;
-                        prepared[i].last[band] = col + 1;
-                    }
+            /* Each 8x8 tile points to the next detailed column, including
+             * itself. Stop at 44 so the last eight pixels always take the
+             * normal sampling path at the right edge. */
+            for (unsigned band = 0; band < 18; ++band) {
+                uint8_t *row = map + 45 * 140 + band * 45;
+                unsigned next = 44;
+                for (int col = 44; col >= 0; --col) {
+                    if (row[col])
+                        next = (unsigned)col;
+                    row[col] = (uint8_t)next;
                 }
             }
             prepared[i].source = source;
@@ -149,6 +147,36 @@ typedef struct {
     bool swapped;
 } flux565_job_t;
 
+/* Intersect the inclusive destination span with a source interval in
+ * the original Q16 stepping domain. Reflect decreasing axes so division
+ * always uses a nonnegative numerator. No resampling of the left edge. */
+static inline bool clip_axis(int32_t s, int32_t step, int32_t low, int32_t high,
+                             int *left, int *right)
+{
+    if (!step)
+        return s >= low && s <= high;
+    if (step < 0) {
+        s = ~s;
+        step = -step;
+        int32_t old_low = low;
+        low = ~high;
+        high = ~old_low;
+    }
+    if (s > high)
+        return false;
+    if (s < low) {
+        unsigned n = ((uint32_t)low - (uint32_t)s - 1u) / (uint32_t)step + 1u;
+        if (n > (unsigned)*right)
+            return false;
+        if ((int)n > *left)
+            *left = (int)n;
+    }
+    uint32_t available = (uint32_t)high - (uint32_t)s;
+    if ((uint64_t)(unsigned)*right * (uint32_t)step > available)
+        *right = (int)(available / (uint32_t)step);
+    return *left <= *right;
+}
+
 static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
 {
     const flux565_job_t *job = context;
@@ -168,14 +196,12 @@ static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
     const int factor = 1 << (24 - LV_TRIGO_SHIFT);
     int32_t dxs = cs * factor / d->scale_x, dys = sn * factor / d->scale_y;
     unsigned mix = ((unsigned)d->opa + 4) >> 3;
-    const uint8_t *detail = NULL, *first = NULL, *last = NULL;
+    const uint8_t *detail = NULL;
     uint16_t solid = 0;
     for (unsigned i = 0; i < 5; i++)
         if (prepared[i].source == source) {
             detail = prepared[i].detail;
             solid = prepared[i].color;
-            first = prepared[i].first;
-            last = prepared[i].last;
             break;
         }
     for (int y = first_y; y <= last_y; y++) {
@@ -186,11 +212,19 @@ static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
                      d->pivot.x * 65536 + offset;
         int32_t sy = ((int64_t)sn * x0 + (int64_t)cs * y0) * factor / d->scale_y +
                      d->pivot.y * 65536 + offset;
+        /* Bilinear sampling retains the one-pixel outside edge. */
+        int left = 0, right = area.x2 - area.x1;
+        int minimum = d->antialias ? -65536 : 0;
+        if (!clip_axis(sx, dxs, minimum, (360 << 16) - 1, &left, &right) ||
+            !clip_axis(sy, dys, minimum, (140 << 16) - 1, &left, &right))
+            continue;
+        sx += (int64_t)left * dxs;
+        sy += (int64_t)left * dys;
         uint16_t *out = (uint16_t *)(layer->draw_buf->data +
                                      (y - layer->buf_area.y1) * layer->draw_buf->header.stride) +
                         area.x1 - layer->buf_area.x1;
-        uint16_t *dst = out;
-        for (int x = area.x1; x <= area.x2; x++, sx += dxs, sy += dys, dst++) {
+        uint16_t *dst = out + left;
+        for (int x = left; x <= right; x++, sx += dxs, sy += dys, dst++) {
             int ix = sx >> 16, iy = sy >> 16;
             uint16_t fg;
             if (d->antialias) {
@@ -200,16 +234,10 @@ static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
      * fit can produce a zero step and spin on this core. */
                 if (detail && d->scale_x == d->scale_y && dxs > 0 && (unsigned)ix < 352 &&
                     (unsigned)iy < 136) {
-                    unsigned tile = (iy / 8) * 45 + ix / 8;
-                    if (!(detail[45 * 140 + tile / 8] & (1u << (tile & 7)))) {
-                        /* Empty margins extend across many tiles; step to the first
-       * detailed tile (or the source edge), rather than eight pixels. */
-                        unsigned col = ix / 8, band = iy / 8;
-                        int end = col < first[band]   ? first[band] * 8
-                                  : col >= last[band] ? 352
-                                                      : (col + 1) * 8;
-                        if (end > 352)
-                            end = 352;
+                    unsigned col = ix / 8;
+                    unsigned next = detail[45 * 140 + (iy / 8) * 45 + col];
+                    if (next > col) {
+                        int end = (int)next * 8;
                         int run = ((end - ix) * 65536 - (sx & 65535) - 1) / dxs + 1;
                         if (dys > 0) {
                             int r = ((8 - (iy & 7)) * 65536 - (sy & 65535) - 1) / dys + 1;
@@ -223,8 +251,8 @@ static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
                         /* run <= 0 makes x += run-1 cancel the for-loop increment and spin. */
                         if (run < 1)
                             run = 1;
-                        if (run > area.x2 - x + 1)
-                            run = area.x2 - x + 1;
+                        if (run > right - x + 1)
+                            run = right - x + 1;
                         if (mix >= 32) {
                             splat565(dst, run, swapped ? swap16(solid) : solid);
                         } else
@@ -245,8 +273,6 @@ static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
                         continue;
                     }
                 }
-                if (ix < -1 || ix >= 360 || iy < -1 || iy >= 140)
-                    continue;
                 bool inside = (unsigned)ix < 359 && (unsigned)iy < 139;
                 if (inside && detail && !(detail[iy * 45 + ix / 8] & (1u << (ix & 7))))
                     fg = solid;
@@ -280,8 +306,6 @@ static void FLUX_FAST draw565_rows(void *context, int first_y, int last_y)
                         fg = sample565(pixels, wx, wy);
                 }
             } else {
-                if ((unsigned)ix >= 360 || (unsigned)iy >= 140)
-                    continue;
                 fg = ((const uint16_t *)((const uint8_t *)source + iy * stride))[ix];
             }
             uint16_t bg = swapped ? swap16(*dst) : *dst;

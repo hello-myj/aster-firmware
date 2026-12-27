@@ -49,6 +49,8 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
         if arg == "-o":
             skip = True
             continue
+        if arg.startswith("-DCONFIG_ASTER_BOARD_ID="):
+            continue  # UI sources below select the P4 board profile explicitly.
         if arg.endswith((".c", ".o", ".a")) or arg in (
             "-lm",
             "-ldl",

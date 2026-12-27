@@ -373,36 +373,29 @@ static int32_t close_dir(wasm_exec_env_t env, uint32_t h)
     return error(r);
 }
 
-static int key(wasm_exec_env_t env, uint32_t off, uint32_t len, char out[49])
+static int key(wasm_exec_env_t env, uint32_t off, uint32_t len, char out[ASTER_APP_KV_KEY_MAX + 1])
 {
     if (!aster_idf_has_permission(ASTER_PERM_KV))
         return ASTER_EPERM;
-    int r = string(env, off, len, out, 49);
-    if (r)
-        return r;
-    if (strstr(out, "..") || strchr(out, '/') || strchr(out, '\\') || strchr(out, ':'))
-        return ASTER_EINVAL;
-    return 0;
+    return string(env, off, len, out, ASTER_APP_KV_KEY_MAX + 1);
 }
 
 static int32_t kv_set(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t value,
                       uint32_t size)
 {
-    char k[49];
+    char k[ASTER_APP_KV_KEY_MAX + 1];
     int r = key(env, off, len, k);
     if (r)
         return r;
     void *p = size ? guest(env, value, size) : NULL;
     if (size && !p)
         return ASTER_EINVAL;
-    if (size > 65536)
-        return ASTER_EINVAL;
-    return error(aster_kv_set(aster_idf_app_identity(), k, p, size));
+    return error(aster_app_kv_set(aster_idf_app_identity(), k, p, size));
 }
 
 static int32_t kv_get(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t value, uint32_t cap)
 {
-    char k[49];
+    char k[ASTER_APP_KV_KEY_MAX + 1];
     int r = key(env, off, len, k);
     if (r)
         return r;
@@ -410,15 +403,15 @@ static int32_t kv_get(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t 
     if (cap && !p)
         return ASTER_EINVAL;
     size_t got = 0;
-    r = aster_kv_get(aster_idf_app_identity(), k, p, cap, &got);
+    r = aster_app_kv_get(aster_idf_app_identity(), k, p, cap, &got);
     return r ? error(r) : (int)got;
 }
 
 static int32_t kv_delete(wasm_exec_env_t env, uint32_t off, uint32_t len)
 {
-    char k[49];
+    char k[ASTER_APP_KV_KEY_MAX + 1];
     int r = key(env, off, len, k);
-    return r ? r : error(aster_kv_delete(aster_idf_app_identity(), k));
+    return r ? r : error(aster_app_kv_delete(aster_idf_app_identity(), k));
 }
 
 #include "services.h"

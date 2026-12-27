@@ -1,6 +1,6 @@
 # OSPTEK ESP32-P4 + C5 / ST7102 480×480
 
-商城与应用清单使用本板的运行时标识 `osptek-p4-st7102`。当前默认通道首次安装商城 0.3.3。同为 RISC-V 的 FAKE POD 需要自己的首次开机配置。[下载源配置](../../docs/distribution-config.md)
+商城与应用清单使用本板的运行时标识 `osptek-p4-st7102`。初装版本由[下载源配置](../../docs/distribution-config.md)和对应板型的初始化清单决定。同为 RISC-V 的 FAKE POD 使用独立配置。
 
 鱼鹰光电 P4C5 的设备标识为 `osptek-p4-st7102`，应用目标为 `riscv`。主线采用 RGB565。桌面、五点触摸、SD、外接 C5 联网、商城安装及 AOT 游戏已有实机验证。固件的 `feat/osptek-p4-rgb666-validation` 和 SDK 的 `feat/p4-rgb888-rendering` 保存颜色实验。
 
@@ -37,7 +37,13 @@ python tools/bringup.py osptek-p4 menuconfig
 
 ### 启动显示和图形内存
 
-默认直接启动桌面。需要检查面板色彩时打开 `CONFIG_ASTER_P4_LCD_COLOR_BARS`，按 8 行分块显示色条。每次提交都等 DMA 完成，随即释放临时内存，再留出 200 ms 观察时间。该选项独立于面板复位与触控复位的等待。
+默认直接启动桌面。需要检查面板色彩时打开 `CONFIG_ASTER_P4_LCD_COLOR_BARS`，按 8 行分块显示色条。同步复制结束后即可释放临时内存，另留出 200 ms 观察时间。该选项独立于面板复位与触控复位的等待。
+
+ABI 5 桌面在独立的 LVGL 画布中绘制。三个 RGB565 显示页各自记录尚未同步的区域，按 8 行合并复制。只在最后一个矩形完成后向驱动提交整页。前后两次提交至少隔一个刷新通知。旧页被成功替换后还要经历两个刷新通知才可重写。等待约 40 ms 后若仍无可写页，保留上一帧并在后续重绘时重试。不得把刷新通知当成指定页面的 DMA 完成回执。应用与解码器的借用像素仍同步复制，返回后可立即复用。
+
+480×480 每页占 460,800 字节。含绘制画布共 1,843,200 字节，比一页扫描加独立画布多 900 KiB。应用打开或关闭快捷面板时，系统保存和恢复完整快照。触控与 ES8311 通过[板级 I²C 总线](idf/port/control_bus.c)各自获取设备，使用独立时钟。
+
+用 `aster ui bench 4` 预热 2 秒后测量 4 秒，再用 `aster ui perf` 查询。`UI PERF` 记录绘制帧和脏矩形，`LCD SCAN` 记录面板刷新。`LCD COPY` 的 `submitted`、`deferred`、`failed`、`copied` 分别记录完整提交数、等待超时数、提交错误数和同步字节数。验收时还要观察上下换卡及横向拖动启动滑块的卡片边缘，截图无法单独验证扫描期间的撕裂。
 
 需要为片内内存留空间时，可测试 `CONFIG_ASTER_P4_PATH_WORK_PSRAM`。它仅移动多边形绘制的扫描线和覆盖率工作区，默认关闭。启用前后应对照同一批复杂路径的帧时间和音频欠载，单看链接结果无法判断绘制速度。
 
@@ -111,7 +117,7 @@ C5 主机固定使用 ESP-Hosted 2.12.9，与板包提供的协处理器版本�
 SD 卡占 slot 0、C5 占 slot 1，共享控制器初始化并按槽释放。
 P4 的 SAR ADC 在这个配置中用于本地 RNG 熵源；外部 ES8311 录音不使用它。
 
-## P4 Launcher 性能
+## P4 Launcher 早期性能记录
 
 同一块 P4 v3.2 / 480×480 板，5 个已安装应用、共 9 个桌面条目。使用
 `aster ui bench 8`：预热 2 秒，然后每 180 ms 向下一张卡片滚动，测量 8 秒。
@@ -130,10 +136,7 @@ P4 的 SAR ADC 在这个配置中用于本地 RNG 熵源；外部 ES8311 录音�
 不透明矩形，其他 LVGL 任务继续使用软件路径。PPA 不支持卡片当前的小角度旋转，
 不能用其 90° 步进旋转或 1/16 步进缩放替换连续动画。
 
-DMA2D 使用 IDF 6 的 DPI 拷贝接口；提交后等待完成再允许 LVGL/WASM 复用源缓冲，
-并使 CPU 的显存缓存失效以保证快照正确。LVGL 使用单个 64 字节对齐、整屏容量的
-PSRAM 局部绘制缓冲，避免重复处理 12 个小条带。快照恢复先批量转换字节序，再做
-一次整块传输；内存不足时保留逐行恢复路径。
+当时的版本使用 IDF 6 的 DPI 拷贝接口，等待 DMA2D 完成后才允许复用源缓冲。现行方案见上方「启动显示和图形内存」。
 
 P4 额外保留最多 8 张非活动卡片位图（最多 806400 字节 PSRAM），切换页面、字体
 更新或离开 Launcher 时清空；S3 默认不启用这部分缓存。像素测试覆盖原 S3 字节序
@@ -264,7 +267,7 @@ RISC-V AOT 另已完成上述 P4 v3.2 实机检查，仍不代表全部应用与
 
 ### RGB565 performance work (2026-11-01 / 2026-11-02)
 
-APPs and Launcher share the RGB565 DMA2D submission path. Large opaque
+In those builds, apps and Launcher shared the RGB565 DMA2D submission path. Large opaque
 `CLEAR` / `RECT_F` gfx commands now use PPA; unsupported layouts and small
 rectangles retain software rendering. Guest surfaces keep their original
 allocation handle for freeing and expose aligned pixels. Native byte order,
@@ -310,8 +313,9 @@ performance or a guarantee for all applications.
 
 LCD VFP is configurable and defaults to 182 (other porches unchanged), giving
 about 60 Hz at 30 MHz. `aster ui bench 8` reports UI drawing FPS separately
-from `LCD SCAN` VSYNC frequency. The single scanout does not guarantee
-tear-free presentation. ST7123 I2C defaults to **400000 Hz (400 kHz)**;
+from `LCD SCAN` VSYNC frequency. Those builds used a single scanout.
+The current desktop submits complete pages from a private canvas.
+ST7123 I2C defaults to **400000 Hz (400 kHz)**.
 this is the bus clock, not a 400 Hz touch sampling claim. IRQ-high polls skip
 I2C transactions and preserve the last contact state.
 

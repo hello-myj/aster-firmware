@@ -63,12 +63,19 @@ const struct device *aster_idf_audio_i2c(void)
     if (codec)
         return &i2c_device;
     i2c_master_bus_handle_t bus;
-    if (i2c_master_get_bus_handle(aster_es8311_wiring.i2c_port, &bus) != ESP_OK)
+    const aster_es8311_i2s_wiring_t *wiring = &aster_es8311_wiring;
+    if (!wiring->control_bus || !wiring->codec_hz || !wiring->codec_address ||
+        wiring->codec_address >= 0x80 || wiring->control_bus(&bus) != ESP_OK || !bus)
         return NULL;
     i2c_device_config_t config = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x18, .scl_speed_hz = 100000};
-    if (i2c_master_bus_add_device(bus, &config, &codec) != ESP_OK)
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = wiring->codec_address,
+        .scl_speed_hz = wiring->codec_hz,
+    };
+    i2c_master_dev_handle_t device = NULL;
+    if (i2c_master_bus_add_device(bus, &config, &device) != ESP_OK || !device)
         return NULL;
+    codec = device;
     return &i2c_device;
 }
 
@@ -100,10 +107,14 @@ int gpio_pin_set_dt(const struct gpio_dt_spec *p, int value)
     return error(gpio_set_level(p->pin, value));
 }
 
+/* The shared ES83xx control API identifies the DAC by its logical address.
+ * The physical I2C address belongs to the device handle supplied by the board. */
+enum { ES8311_DAC = 0x18 };
+
 int i2c_reg_write_byte(const struct device *d, uint8_t address, uint8_t reg, uint8_t value)
 {
     (void)d;
-    if (address != 0x18 || !codec)
+    if (address != ES8311_DAC || !codec)
         return -ENODEV;
     uint8_t data[] = {reg, value};
     return error(i2c_master_transmit(codec, data, 2, 500));
@@ -112,7 +123,7 @@ int i2c_reg_write_byte(const struct device *d, uint8_t address, uint8_t reg, uin
 int i2c_reg_read_byte(const struct device *d, uint8_t address, uint8_t reg, uint8_t *value)
 {
     (void)d;
-    return address != 0x18 || !codec
+    return address != ES8311_DAC || !codec
                ? -ENODEV
                : error(i2c_master_transmit_receive(codec, &reg, 1, value, 1, 500));
 }

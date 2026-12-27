@@ -4,6 +4,7 @@
  */
 #include <aster/aster.h>
 #include <wasm_export.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,8 +17,8 @@
 #include "timers.h"
 #include "app_profile.h"
 #include "frame_pacing.h"
-#ifdef ESP_PLATFORM
 #include "aster_app_memory.h"
+#ifdef ESP_PLATFORM
 #include "aster_pkg.h"
 #include "aster_sig.h"
 #include "aster_app_mgr.h"
@@ -513,24 +514,26 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
     fps = DEFAULT_FPS;
     FILE *file = fopen(path, "rb");
     if (!file) {
+        int reason = errno == ENOENT ? ASTER_ENOENT : ASTER_EIO;
         perror(path);
-        return 2;
+        return id ? reason : 2;
     }
     if (fseek(file, 0, SEEK_END)) {
         fclose(file);
-        return 2;
+        return id ? ASTER_EIO : 2;
     }
     long size = ftell(file);
     if (size < 8 || size > 16 * 1024 * 1024) {
         fclose(file);
-        return 2;
+        return id ? (size < 0 ? ASTER_EIO : ASTER_ECORRUPT) : 2;
     }
     rewind(file);
     uint8_t *bytes = heap_caps_malloc((size_t)size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!bytes || fread(bytes, 1, (size_t)size, file) != (size_t)size) {
+        int reason = bytes ? ASTER_EIO : ASTER_ENOMEM;
         fclose(file);
         free(bytes);
-        return 2;
+        return id ? reason : 2;
     }
     fclose(file);
 #ifdef ESP_PLATFORM
@@ -567,13 +570,13 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
             }
         }
         if (status != ASTER_OK) {
-            fprintf(stderr, "package rejected: %d\n", status ? status : ASTER_ENOTSUP);
+            fprintf(stderr, "package rejected: %d\n", status);
             free(bytes);
-            return 2;
+            return id ? status : 2;
         }
         if (id && strcmp(id, manifest.id)) {
             free(bytes);
-            return 2;
+            return ASTER_ECORRUPT;
         }
         snprintf(identity, sizeof(identity), "%s", manifest.id);
         uint32_t declared = aster_perm_mask(manifest.permissions, manifest.permissions_n);
@@ -604,7 +607,7 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
 #endif
     if (!wasm_runtime_full_init(&init)) {
         free(bytes);
-        return 2;
+        return id ? ASTER_ENOMEM : 2;
     }
 #ifdef ESP_PLATFORM
     aster_idf_begin_launch(request);
@@ -613,21 +616,15 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
     bool aot_image = wasm_size >= 4 && !memcmp(wasm_bytes, "\0aot", 4);
     int result = aot_image ? ASTER_EABI : 1;
     InstantiationArgs options = {.default_stack_size = 65536,
-                                 .host_managed_heap_size = 1024 * 1024};
+                                 .host_managed_heap_size = ASTER_IDF_DEFAULT_HEAP};
 #ifdef ESP_PLATFORM
-    uint32_t requested_initial = 0, requested_maximum = 0;
+    uint32_t requested_initial = 0, requested_maximum = 0, requested_heap = 0;
     aster_app_rec_t record;
     if (id && aster_app_mgr_find_snapshot(id, &record)) {
         if (record.mem_stack)
             options.default_stack_size =
                 record.mem_stack > 512 * 1024 ? 512 * 1024 : record.mem_stack;
-        /* An ordinary 480x480 RGB565 surface alone needs 450 KiB. The
-         * optional panel-canvas hint can fall back to guest memory, so reserve
-         * up to 1 MiB even for packages using the old 256 KiB heap default.
-         * The package's total linear-memory ceiling still wins below. */
-        if (record.mem_heap > 1024 * 1024)
-            options.host_managed_heap_size =
-                record.mem_heap > 2 * 1024 * 1024 ? 2 * 1024 * 1024 : record.mem_heap;
+        requested_heap = record.mem_heap;
         requested_initial = record.mem_initial;
         requested_maximum = record.mem_max;
     }
@@ -675,35 +672,20 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
     if (module) {
         const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
         psram_before = heap_caps_get_free_size(caps);
-        uint32_t budget = aster_app_memory_budget(heap_caps_get_largest_free_block(caps),
-                                                  requested_maximum);
-        uint32_t initial = requested_initial > module_initial ? requested_initial : module_initial;
-        if (budget < ASTER_WASM_PAGE_SIZE || initial > budget) {
+        aster_idf_memory_plan_t plan;
+        if (!aster_idf_memory_plan(&plan, heap_caps_get_largest_free_block(caps),
+                                   requested_initial, requested_maximum, requested_heap,
+                                   module_initial, module_maximum, shared)) {
             fprintf(stderr, "APP PSRAM insufficient: initial=%u largest=%u\n",
-                    (unsigned)initial, (unsigned)budget);
+                    (unsigned)plan.initial, (unsigned)plan.available);
             result = ASTER_ENOMEM;
             goto cleanup;
         }
-        /* WAMR can append its managed heap to the module memory. On a growable
-         * memory it may use an extra page to align the heap base. */
-        uint32_t available_for_heap = budget - initial;
-        uint32_t heap_alignment = module_initial == module_maximum ? 0 : ASTER_WASM_PAGE_SIZE;
-        available_for_heap = available_for_heap > heap_alignment
-                            ? available_for_heap - heap_alignment : 0;
-        if (options.host_managed_heap_size > available_for_heap)
-            options.host_managed_heap_size = available_for_heap;
-        /* Fixed AOT memory can be folded into a single non-64-KiB page.
-         * Its full size and the appended heap were checked above; applying
-         * a 64-KiB page override would request a larger maximum than exists. */
-        uint32_t ceiling = shared ? budget : requested_maximum;
-        if (!aot_image || module_initial != module_maximum)
-            options.max_memory_pages = ceiling / ASTER_WASM_PAGE_SIZE;
-        if (options.max_memory_pages && heap_alignment && options.host_managed_heap_size)
-            options.max_memory_pages -= 1 + (options.host_managed_heap_size +
-                                   ASTER_WASM_PAGE_SIZE - 1) / ASTER_WASM_PAGE_SIZE;
+        options.host_managed_heap_size = plan.heap;
+        options.max_memory_pages = plan.max_pages;
         printf("APP PSRAM: mode=%s initial=%u available=%u max_pages=%u host_heap=%u\n",
-               shared ? "shared" : "on-demand", (unsigned)initial,
-               (unsigned)budget, (unsigned)options.max_memory_pages,
+               shared ? "shared" : "on-demand", (unsigned)plan.initial,
+               (unsigned)plan.available, (unsigned)options.max_memory_pages,
                (unsigned)options.host_managed_heap_size);
     }
 #endif
@@ -720,6 +702,8 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
 #endif
     if (!env) {
         fprintf(stderr, "runtime: %s\n", error);
+        if (id && instance)
+            result = ASTER_ENOMEM;
         goto cleanup;
     }
 #if CONFIG_ASTER_P4_BENCHMARK_ROWS
@@ -756,7 +740,12 @@ static int run_wasm(const char *path, const aster_launch_transfer_t *request, ui
 #endif
     if (args[0] != ASTER_OK) {
         fprintf(stderr, "aster_app_init rejected launch: %d\n", (int)(int32_t)args[0]);
-        result = 1; /* An earlier handoff cannot turn a failed init into success. */
+        /* Only report actionable init errors. A guest cannot ask the loader
+         * to re-enter through the portable fallback or cancel its own fault. */
+        int reason = (int32_t)args[0];
+        if (id && (reason == ASTER_ENOMEM || reason == ASTER_EPERM ||
+                   reason == ASTER_ENOTSUP || reason == ASTER_EIO))
+            result = reason;
         goto cleanup;
     }
     if (exited)
@@ -931,6 +920,10 @@ guest_stop:
     if (!call(&guest, HOOK_DESTROY, args))
         goto cleanup;
     result = exited ? exit_code : atomic_load(&stop_requested) ? 0 : 124;
+    /* EABI is reserved for failures before guest entry. A guest may choose
+     * any exit code, including the value used by the AOT fallback probe. */
+    if (result == ASTER_EABI || result == ASTER_ECANCELLED)
+        result = ASTER_ECORRUPT;
 cleanup:
 #if CONFIG_ASTER_APP_PROFILE
     app_profile_sample();

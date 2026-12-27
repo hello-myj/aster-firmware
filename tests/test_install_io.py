@@ -33,6 +33,7 @@ int main(void){fresh_root();assert(!aster_pkg_install_bundle_progress("test.ast"
         bounds = decode[decode.index('bool aster_pkg_in_bounds('):decode.index('int aster_pkg_decode(')]
         installer = pkg[pkg.index('static int json_string_field('):]
         reader = manager[manager.index('static int read_manifest_at('):manager.index('/* Record fields')]
+        directory_check = manager[manager.index('int aster_app_mgr_check_directory('):manager.index('static int remove_part(')]
         version_header = (ROOT / 'systems/zephyr/services/aster_versions.h').read_text()
         version_header = '\n'.join(line for line in version_header.splitlines() if not line.startswith('#include'))
         versions = (ROOT / 'systems/zephyr/services/aster_versions.c').read_text()
@@ -59,6 +60,7 @@ int main(void){fresh_root();assert(!aster_pkg_install_bundle_progress("test.ast"
 #define ASTER_OK 0
 #define ASTER_EIO -7
 #define ASTER_EINVAL -1
+#define ASTER_ENOENT -6
 #define ASTER_EBUSY -5
 #define ASTER_ENOMEM -2
 #define ASTER_ECORRUPT -14
@@ -195,6 +197,19 @@ static int aster_storage_mkdir_p(const char *path) {
  return result(!mkdir(buffer,0700)||errno==EEXIST?0:-errno);
 }
 static void aster_storage_app_dir(char *out,size_t cap,const char *id) {snprintf(out,cap,"%s/%s",root,id);}
+static inline bool aster_pkg_id_valid(const char *id);
+#define ASTER_APPS_DIR root
+static int alias_stat(const char *path,struct fs_dirent *entry) {
+ if(strstr(path,"/Test.App")) {
+  char real[128];aster_storage_app_dir(real,sizeof(real),"test.app");
+  return fs_stat(real,entry);
+ }
+ return fs_stat(path,entry);
+}
+#define fs_stat alias_stat
+''' + directory_check + r'''
+#undef fs_stat
+#undef ASTER_APPS_DIR
 static void *aster_psram_alloc(size_t size) {if(manifest_oom)return NULL;void *p=malloc(size);if(p)allocated++;return p;}
 static void aster_psram_free(void *p) {freed++;free(p);}
 static void *aster_dram_alloc(size_t size) {void *p=malloc(size);if(p)allocated++;return p;}
@@ -503,13 +518,17 @@ int main(void) {
     def test_invalid_package_id_cannot_modify_any_version_or_user_directory(self):
         run_c(self.program() + r"""
 int main(void) {
- const char *bad[]={"../test.app",".v0","test/app","test\\app","test..app","../data"};
+ const char *bad[]={"../test.app",".v0","test/app","test\\app","test..app","../data","test.app."};
  for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
   prepare_upgrade();package_id=bad[i];
   assert(aster_pkg_install_file("evil.ast")==ASTER_ECORRUPT);
   package_id="test.app";assert(selected_revision()==2);
   assert(!lock_depth && allocated==freed && opens==closes);assert(!rmrf(root));
  }
+ prepare_upgrade();package_id="Test.App";
+ assert(aster_pkg_install_file("alias.ast")==ASTER_EINVAL);
+ package_id="test.app";assert(selected_revision()==2);
+ check_user_data();assert(!rmrf(root));
  return 0;
 }
 """)

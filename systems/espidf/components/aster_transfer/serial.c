@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "transfer.h"
 #include "aster_storage.h"
+#include "aster_pkg.h"
 #include "aster_sysinfo.h"
 #include "aster_deploy.h"
 #include <aster/system.h>
@@ -23,7 +24,11 @@ static int ping(int argc, char **argv)
         if (aster_sysinfo_has_feature(bit))
             caps |= 1ULL << bit;
     printf(
-        "\nPONG sd=%d product=aster target=riscv abi=%u.%u caps=%llx serial=shared transfer=packages board=%s drop=crc32\n",
+        "\nPONG sd=%d product=aster target=riscv abi=%u.%u caps=%llx serial=shared transfer=packages board=%s drop=crc32"
+#ifdef ASTER_SERIAL_REUSE
+        " reuse=1"
+#endif
+        "\n",
         aster_storage_mounted() ? 1 : 0, ASTER_ABI_MAJOR, ASTER_ABI_MINOR,
         (unsigned long long)caps, CONFIG_ASTER_BOARD_ID);
     fflush(stdout);

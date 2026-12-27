@@ -714,6 +714,19 @@ int aster_plat_display_write_at(const uint8_t *p, uint32_t x, uint32_t y, uint32
     return io.present(p, x, y, w, h, pitch) == 0 ? 0 : ASTER_EIO;
 }
 
+int aster_idf_present_ui(const uint8_t *canvas, uint32_t x, uint32_t y,
+                         uint32_t w, uint32_t h, bool last)
+{
+    if (!io.present || !canvas || !w || !h || x >= io.width || y >= io.height ||
+        w > io.width - x || h > io.height - y)
+        return ASTER_EINVAL;
+    surface.bars_current = false;
+    if (io.present_ui)
+        return io.present_ui(canvas, y, h, last) ? ASTER_EIO : ASTER_OK;
+    const uint8_t *src = canvas + ((size_t)y * io.width + x) * 2;
+    return io.present(src, x, y, w, h, io.width) ? ASTER_EIO : ASTER_OK;
+}
+
 int aster_plat_display_clear(uint16_t color)
 {
     uint16_t line[480];

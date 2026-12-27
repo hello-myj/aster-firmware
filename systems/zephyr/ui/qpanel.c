@@ -1001,7 +1001,7 @@ bool aster_qpanel_request_exit(const char *name)
     lv_obj_add_flag(s_scrim, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_scrim, on_exit_cancel, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(s_scrim, on_delete, LV_EVENT_DELETE, NULL);
-    s_sheet = aster_ui_confirm_card(screen, w, h, "返回主页？", name ? name : "当前应用",
+    s_sheet = aster_ui_confirm_card(screen, w, h, false, "返回主页？", name ? name : "当前应用",
                                      "结束当前应用并返回主页。取消可继续使用。",
                                      s_pal.bg, s_pal.fg, s_pal.dim, s_pal.accent);
     lv_obj_add_event_cb(s_sheet, on_delete, LV_EVENT_DELETE, NULL);

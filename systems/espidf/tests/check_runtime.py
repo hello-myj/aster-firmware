@@ -538,7 +538,11 @@ static inline const esp_app_desc_t *esp_app_get_description(void) {
         for arg in compile_command
     ]
     subprocess.run([*control_command, "-Wl,--wrap=nanosleep"], check=True)
-    subprocess.run([control, trial, low_rate], check=True, timeout=10)
+    no_heap = out / "init-no-heap.wasm"
+    no_heap.write_bytes(module(init_status=-2))
+    reserved_exit = out / "reserved-exit.wasm"
+    reserved_exit.write_bytes(module(exit_status=-13))
+    subprocess.run([control, trial, low_rate, no_heap, reserved_exit], check=True, timeout=10)
     watchdog_runner = [
         (
             str(fixture / "watchdog_mock.c")

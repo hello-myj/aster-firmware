@@ -1192,6 +1192,9 @@ static void worker_fn(void *p1, void *p2, void *p3)
 			 * the window has to be put back here too. */
 			orient_lease_release();
 			LOG_WRN("app startup failed: %s (%d)", ctx->id, worker_result);
+#if IS_ENABLED(CONFIG_ASTER_LAUNCHER_NATIVE)
+			aster_launcher_app_finished(worker_result);
+#endif
 			k_mutex_lock(&owner_lock, K_FOREVER);
 			current = NULL;
 			k_free(ctx);
@@ -1262,6 +1265,9 @@ static void worker_fn(void *p1, void *p2, void *p3)
 		aster_launch_transfer_t next = {0};
 		k_mutex_lock(&owner_lock, K_FOREVER);
 		bool completed = !crashed && !ctx->exit_code && !ctx->cancel_handoff;
+#if IS_ENABLED(CONFIG_ASTER_LAUNCHER_NATIVE)
+		aster_launcher_app_finished(crashed ? ASTER_ECORRUPT : ASTER_OK);
+#endif
 		if (completed && ctx->launch.pending)
 			next = ctx->launch.transfer;
 		current = NULL;

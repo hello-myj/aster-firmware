@@ -63,6 +63,11 @@ target_compile_definitions(
 if(CONFIG_IDF_TARGET_ESP32P4 OR CONFIG_IDF_TARGET_ESP32S31)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE ASTER_REQUIRE_AOT=1)
 endif()
+if(CONFIG_ASTER_BOARD_OSPTEK_P4)
+    # Publish the transport switch to both console components. The shared
+    # package header must remain independent of ESP-IDF and sdkconfig.h.
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC ASTER_SERIAL_REUSE=1)
+endif()
 if(CONFIG_WAMR_ENABLE_AOT)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_ASTER_AOT=1)
 endif()

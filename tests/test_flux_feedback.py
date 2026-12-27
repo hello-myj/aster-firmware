@@ -99,7 +99,7 @@ static int aster_service_app_start(const char *id) {
     assert(!strcmp(id,app.id)); ++attempts; return result;
 }
 #define aster_service_logf(...) ((void)0)
-''' + fragment('static const char *launch_error(', 'static void removal(') + r'''
+''' + fragment('static const char *launch_error(', 'static void removal_prompt(') + r'''
 int main(void) {
     open_current();
     assert(!attempts && !message);
@@ -110,7 +110,8 @@ int main(void) {
     const struct { int error; const char *hint; } failures[] = {
         {ASTER_EABI, "更新应用"}, {ASTER_ENOTSUP, "换个版本"}, {ASTER_EBUSY, "系统忙"},
         {ASTER_ENOMEM, "内存不足"}, {ASTER_ESTATE, "未就绪"}, {ASTER_ENOENT, "重新安装"},
-        {ASTER_EIO, "存储卡"}, {-999, "重试"}
+        {ASTER_EIO, "存储卡"}, {ASTER_ETIMEDOUT, "无响应"}, {ASTER_EPERM, "权限"},
+        {ASTER_ECORRUPT, "异常"}, {ASTER_ESIGN, "签名"}, {ASTER_EUNSIGNED, "签名"}, {-999, "重试"}
     };
     for (unsigned i=0; i<sizeof(failures)/sizeof(failures[0]); ++i) {
         result=failures[i].error; launching=true; pull=160; message=NULL;

@@ -145,12 +145,7 @@ int aster_pkg_decode(const aster_pkg_policy_t *policy, const uint8_t *img, size_
 	m->orientation = ASTER_ORIENT_ANY;
 	/* IDs are literal ASCII. Never truncate an overlong package name to
 	 * another installed application's storage or handoff identity. */
-	const char *id = find_key(jbuf, "id");
-	if (id)
-		id += strspn(id, " \t\r\n");
-	int id_len = aster_json_str(jbuf, "id", m->id, sizeof(m->id));
-	if (!id || id_len <= 0 || memcmp(id + 1, m->id, (size_t)id_len) ||
-	    id[1 + id_len] != '"' || !aster_pkg_id_valid(m->id)) {
+	if (!aster_pkg_read_id(jbuf, m->id)) {
 		policy->release(jbuf);
 		return ASTER_ECORRUPT;
 	}
@@ -355,6 +350,26 @@ static const char *find_key(const char *json, const char *key)
 		}
 	}
 	return depth || p[strspn(p, " \t\r\n")] ? "" : value;
+}
+
+bool aster_pkg_read_id(const char *json, char id[64])
+{
+	const char *s = json ? find_key(json, "id") : NULL;
+	if (!s || !id)
+		return false;
+	s += strspn(s, " \t\r\n");
+	if (*s++ != '"')
+		return false;
+	size_t len = strcspn(s, "\"\\");
+	if (!len || len >= 64 || s[len] != '"')
+		return false;
+	const char *end = s + len + 1;
+	end += strspn(end, " \t\r\n");
+	if (*end != ',' && *end != '}')
+		return false;
+	memcpy(id, s, len);
+	id[len] = 0;
+	return aster_pkg_id_valid(id);
 }
 
 int aster_json_str(const char *json, const char *key, char *out, size_t n)

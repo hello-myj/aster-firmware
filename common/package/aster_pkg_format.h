@@ -99,6 +99,8 @@ typedef struct {
 
 /* Minimal JSON helpers (objects are flat-ish; nested one level allowed) */
 int aster_json_str(const char *json, const char *key, char *out, size_t n);
+/* Require a complete literal ID. Never decode escapes or truncate names. */
+bool aster_pkg_read_id(const char *json, char id[64]);
 void aster_pkg_read_description(const char *json, char *out);
 int aster_json_u32(const char *json, const char *key, uint32_t *out);
 int aster_json_str_array(const char *json, const char *key, char arr[][24], int max);

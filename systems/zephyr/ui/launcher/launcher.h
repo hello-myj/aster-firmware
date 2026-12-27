@@ -22,6 +22,10 @@ void aster_launcher_show(void);
  * pass. Safe to call from the main/shell thread before/without LVGL. */
 void aster_launcher_request_show(void);
 
+/* Worker thread only. Report once after the home screen is drawable again.
+ * Success/cancellation clears any pending message during a handoff. */
+void aster_launcher_app_finished(int result);
+
 /* Screenshot views are queued for the owning UI worker. Selecting a view
  * does not schedule a preference write or launch an application. */
 int aster_launcher_view(const char *name);

@@ -31,9 +31,14 @@ typedef struct {
     void (*display_perf_reset)(void);
     void (*display_perf_report)(void);
     const aster_system_info_t *system_info;
+    /* Optional desktop path. The canvas is full sized and private to LVGL.
+     * Only the last rectangle of a draw pass may publish a completed frame. */
+    int (*present_ui)(const uint8_t *canvas, uint32_t y, uint32_t height, bool last);
 } aster_idf_io_t;
 
 void aster_idf_set_io(const aster_idf_io_t *io);
+int aster_idf_present_ui(const uint8_t *canvas, uint32_t x, uint32_t y,
+                         uint32_t w, uint32_t h, bool last);
 int aster_idf_board_backlight(bool on, uint8_t level);
 
 void aster_idf_request_stop(void);

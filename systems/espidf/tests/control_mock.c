@@ -2,6 +2,7 @@
 /* Exercise the real worker loop. Check requested sleep lengths independently
  * of host scheduling and only intercept delays made by the VM owner. */
 #include "aster_idf_runtime.h"
+#include <aster/error.h>
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -48,8 +49,14 @@ static void run(const char *path, const char *id)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 3);
+    assert(argc == 5);
     owner = pthread_self();
+    aster_launch_transfer_t request = {.id = "test.errors"};
+    aster_idf_clear_stop();
+    assert(aster_idf_run_installed("missing/test.errors", &request, 0) == ASTER_ENOENT);
+    assert(aster_idf_run_installed(argv[3], &request, 0) == ASTER_ENOMEM);
+    assert(aster_idf_run_installed(argv[4], &request, 0) == ASTER_ECORRUPT);
+    assert(!aster_idf_is_running() && !aster_idf_stop_is_requested());
     aster_idf_ui_hooks_t hooks = {.tick = tick};
     aster_idf_set_ui_hooks(&hooks);
     aster_idf_clear_stop();

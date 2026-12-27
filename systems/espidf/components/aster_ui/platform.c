@@ -29,8 +29,8 @@ int aster_plat_display_write_at_ex(const uint8_t *data, uint32_t x, uint32_t y, 
         return aster_plat_display_write_at(data, x, y, w, h, pitch);
     if (!data || !w || !h || w > 480 || h > 480 || pitch < w)
         return ASTER_EINVAL;
-    /* Restore the APP snapshot in one transfer. One DMA submission per row
-     * serializes hundreds of interrupts even though the whole image is ready. */
+    /* Restore a complete snapshot through the same protected panel pages
+     * as the overlay, leaving partial writes on the pitched path. */
     uint16_t *converted = aster_psram_alloc((size_t)w * h * 2);
     if (converted) {
         for (uint32_t row = 0; row < h; row++)
@@ -38,7 +38,11 @@ int aster_plat_display_write_at_ex(const uint8_t *data, uint32_t x, uint32_t y, 
                 const uint8_t *p = data + ((size_t)row * pitch + col) * 2;
                 converted[(size_t)row * w + col] = ((uint16_t)p[0] << 8) | p[1];
             }
-        int result = aster_plat_display_write_at((uint8_t *)converted, x, y, w, h, w);
+        aster_display_info_t info;
+        bool full = !x && !y && !aster_plat_display_get_info(0, &info) &&
+                    w == info.width && h == info.height;
+        int result = full ? aster_idf_present_ui((uint8_t *)converted, 0, 0, w, h, true)
+                          : aster_plat_display_write_at((uint8_t *)converted, x, y, w, h, w);
         aster_psram_free(converted);
         return result;
     }

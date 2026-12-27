@@ -125,7 +125,7 @@ static void worker(void *registry_ready)
         bool installed = aster_app_mgr_finish_install_progress(
             job.request.id, !result && !aster_idf_stop_is_requested(), aster_idf_ui_install_progress, NULL);
         aster_idf_ui_install_end();
-        aster_idf_ui_after_app();
+        aster_idf_ui_after_app(job.diagnostic || aster_power_pending() ? ASTER_OK : result);
         if (installed && !aster_power_pending() && !result && !aster_idf_stop_is_requested()) {
             memset(&job.request.message, 0, sizeof(job.request.message));
             job.request.generation = 0;
@@ -348,6 +348,11 @@ int aster_idf_apps_command(int argc, char **argv)
     }
     if (argc == 3 && (!strcmp(argv[2], "pause") || !strcmp(argv[2], "resume")))
         return aster_idf_request_pause(!strcmp(argv[2], "pause"));
+    if (!strcmp(argv[2], "uninstall")) {
+        if (argc != 4 && !(argc == 5 && !strcmp(argv[4], "--purge-data")))
+            return ASTER_EINVAL;
+        return aster_app_mgr_uninstall_ex(argv[3], argc == 5, 0);
+    }
     if (argc != 4)
         return ASTER_EINVAL;
     if (!strcmp(argv[2], "info")) {
@@ -368,6 +373,22 @@ int aster_idf_apps_command(int argc, char **argv)
             printf("started %s\n", argv[3]);
         return result;
     }
+#ifdef ASTER_SERIAL_REUSE
+    if (!strcmp(argv[2], "reuse")) {
+        const char *digest = argv[3];
+        if (strlen(digest) != 64 || strspn(digest, "0123456789abcdef") != 64)
+            return ASTER_EINVAL;
+        uint64_t missing;
+        int result = aster_app_mgr_install_reuse(digest, &missing);
+        if (missing)
+            printf("reuse %.24s need %016llx\n", digest, (unsigned long long)missing);
+        else if (result)
+            printf("reuse %.24s failed %d\n", digest, result);
+        else
+            printf("reuse %.24s ok\ninstalled OK\n", digest);
+        return result;
+    }
+#endif
     if (!strcmp(argv[2], "install")) {
         int result = aster_app_mgr_install_serial(argv[3]);
         if (result)
@@ -376,8 +397,6 @@ int aster_idf_apps_command(int argc, char **argv)
             puts("installed OK");
         return result;
     }
-    if (!strcmp(argv[2], "uninstall"))
-        return aster_app_mgr_uninstall(argv[3]);
     return ASTER_EINVAL;
 }
 

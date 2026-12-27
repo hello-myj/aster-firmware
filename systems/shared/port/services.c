@@ -34,6 +34,7 @@ static void snapshot(aster_service_app_t *out, const aster_app_rec_t *in)
     memcpy(out->version, in->version, sizeof(out->version));
     memcpy(out->category, in->category, sizeof(out->category));
     out->state = in->state;
+    out->generation = in->generation;
     out->has_icon = in->has_icon;
     out->has_aot = in->has_aot;
 }
@@ -81,7 +82,7 @@ const aster_services_ops_t aster_services_backend = {
     .app_find = app_find,
     .app_start = aster_runtime_launch_async,
     .app_queue_install = aster_app_mgr_queue_install,
-    .app_uninstall = aster_app_mgr_uninstall,
+    .app_uninstall = aster_app_mgr_uninstall_ex,
     .registry_callback = aster_app_mgr_set_change_cb,
     .files_lock = aster_app_mgr_files_lock,
     .files_unlock = aster_app_mgr_files_unlock,

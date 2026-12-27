@@ -107,7 +107,12 @@ static int aster_kv_get(const char *ns, const char *key, uint8_t *p, size_t n, s
     return pending_rc;
 }
 static int aster_kv_set(const char *ns, const char *key, const char *data, size_t n) {
-    assert(ns && key && data && n);
+    assert(!strcmp(ns, "aster.setup") && !strcmp(key, "server") && data && n);
+    ++writes;
+    return 0;
+}
+static int aster_app_kv_set(const char *ns, const char *key, const char *data, size_t n) {
+    assert(!strcmp(ns, "aster.store") && !strcmp(key, "store.url") && data && n == strlen(data)+1);
     ++writes;
     return 0;
 }

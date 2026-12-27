@@ -107,22 +107,24 @@ static int read_manifest_at(const char *dir, char *buf, size_t n)
 	char path[160];
 	struct fs_dirent st;
 	if (snprintf(path, sizeof(path), "%s/manifest.json", dir) >= (int)sizeof(path)) {
-		return -1;
+		return -ENAMETOOLONG;
 	}
 	int err = fs_stat(path, &st);
-	if (err || st.size == 0 || st.size >= n) {
-		return -1;
+	if (err)
+		return err;
+	if (st.type != FS_DIR_ENTRY_FILE || st.size == 0 || st.size >= n) {
+		return -EBADMSG;
 	}
 	struct fs_file_t f;
 	fs_file_t_init(&f);
 	err = fs_open(&f, path, FS_O_READ);
 	if (err) {
-		return -1;
+		return err;
 	}
 	err = fs_read(&f, buf, st.size);
 	int close = fs_close(&f);
 	if (err < 0 || (size_t)err != st.size || close) {
-		return -1;
+		return -EIO;
 	}
 	buf[err] = 0;
 	return 0;
@@ -177,6 +179,12 @@ static void snap_apply(const struct live_snap *s, aster_app_rec_t *r)
 	r->code_slot = s->code_slot;
 }
 
+static bool manifest_matches(const char *json, const char *id)
+{
+	char owner[64];
+	return aster_pkg_read_id(json, owner) && !strcmp(owner, id);
+}
+
 int aster_app_mgr_scan(void)
 {
 	aster_app_mgr_files_lock();
@@ -223,7 +231,8 @@ int aster_app_mgr_scan(void)
 	 * installs cleanly disappears here -- see ASTER_MANIFEST_MAX */
 	char jbuf[ASTER_MANIFEST_MAX];
 	while (fs_readdir(&dir, &ent) == 0 && ent.name[0] && nrecs < ASTER_APP_MAX_RECS) {
-		if (ent.type != FS_DIR_ENTRY_DIR || !aster_pkg_id_valid(ent.name)) {
+		if (ent.type != FS_DIR_ENTRY_DIR || !memchr(ent.name, 0, sizeof(ent.name)) ||
+		    !aster_pkg_id_valid(ent.name)) {
 			continue;
 		}
 		char base[128], code_dir[128];
@@ -236,9 +245,14 @@ int aster_app_mgr_scan(void)
 		} else {
 			select_error = aster_versions_find(base, &selected);
 		}
+		if (select_error == -ENOENT) {
+			/* A retained data directory is expected after uninstall. */
+			continue;
+		}
 		if (select_error ||
 		    aster_versions_dir(code_dir, sizeof(code_dir), base, selected.slot) ||
-		    read_manifest_at(code_dir, jbuf, sizeof(jbuf)) != 0) {
+		    read_manifest_at(code_dir, jbuf, sizeof(jbuf)) != 0 ||
+		    !manifest_matches(jbuf, ent.name)) {
 			/* Not an app as far as we can tell -- but "unreadable
 			 * manifest" and "was never an app" are different things, and
 			 * the install path is the only writer. A manifest too large
@@ -246,7 +260,7 @@ int aster_app_mgr_scan(void)
 			 * package that is fully on disk yet never appears. Skipping
 			 * in silence is what kept that invisible; the bound here and
 			 * the one in aster_pkg_install_file must stay consistent. */
-			LOG_WRN("app dir %s: no readable manifest, skipped", ent.name);
+			LOG_WRN("app dir %s: unreadable or mismatched manifest, skipped", ent.name);
 			continue;
 		}
 		aster_app_rec_t *r = &recs[nrecs++];
@@ -416,82 +430,315 @@ static int power_guarded_install(const char *src_path)
 
 static int rmrf(const char *path)
 {
-	struct fs_dir_t dir;
-	fs_dir_t_init(&dir);
-	int err = fs_opendir(&dir, path);
-	if (err) {
-		return err;
-	}
-	struct fs_dirent ent;
-	while (fs_readdir(&dir, &ent) == 0 && ent.name[0]) {
-		char child[256];
-		size_t plen = strlen(path);
-		size_t nlen = strlen(ent.name);
-
-		if (plen + 1 + nlen >= sizeof(child)) {
-			continue; /* unremovably deep path; leave it on disk */
+	/* Walk untrusted nesting with a single iterator and a bounded path.
+	 * A recursive walk would put one FAT directory handle on the task
+	 * stack for every directory level. */
+	char current[256];
+	size_t root = strlen(path), used = root;
+	if (root >= sizeof(current))
+		return -ENAMETOOLONG;
+	memcpy(current, path, root + 1);
+	for (;;) {
+		struct fs_dir_t dir;
+		struct fs_dirent ent;
+		fs_dir_t_init(&dir);
+		int err = fs_opendir(&dir, current);
+		if (err)
+			return err;
+		bool descend = false;
+		while (!(err = fs_readdir(&dir, &ent)) && ent.name[0]) {
+			const char *end = memchr(ent.name, 0, sizeof(ent.name));
+			if (!end) {
+				err = -ENAMETOOLONG;
+				break;
+			}
+			size_t n = (size_t)(end - ent.name);
+			if (n >= sizeof(current) - used - 1) {
+				err = -ENAMETOOLONG;
+				break;
+			}
+			/* A path component must not become a separator or a dot
+			 * directory after FAT strips trailing dots and spaces. */
+			if (!aster_fs_name_valid(ent.name) || strpbrk(ent.name, "/\\:") ||
+			    ent.name[n - 1] == '.' ||
+			    ent.name[n - 1] == ' ') {
+				err = -EINVAL;
+				break;
+			}
+			current[used] = '/';
+			memcpy(current + used + 1, ent.name, n + 1);
+			if (ent.type == FS_DIR_ENTRY_DIR) {
+				used += n + 1;
+				descend = true;
+				break;
+			}
+			err = ent.type == FS_DIR_ENTRY_FILE ? fs_unlink(current) : -EINVAL;
+			current[used] = 0;
+			if (err)
+				break;
 		}
-		memcpy(child, path, plen);
-		child[plen] = '/';
-		memcpy(child + plen + 1, ent.name, nlen + 1);
-		if (ent.type == FS_DIR_ENTRY_DIR) {
-			rmrf(child);
-		} else {
-			fs_unlink(child);
-		}
+		int close = fs_closedir(&dir);
+		if (err || close)
+			return err ? err : close;
+		if (descend)
+			continue;
+		err = fs_unlink(current);
+		if (err || used == root)
+			return err;
+		used = (size_t)(strrchr(current, '/') - current);
+		current[used] = 0;
 	}
-	fs_closedir(&dir);
-	return fs_unlink(path);
 }
 
-static int app_uninstall_locked(const char *id)
-{
-	k_mutex_lock(&reg_lock, K_FOREVER);
+/* Outside all guest-writable namespaces. Moving the installed manifest here
+ * both retires the last launchable version and records who owns a retry. */
+#define REMOVED_DIR ASTER_DIR "/.removed"
 
-	aster_app_rec_t *r = find_mut(id);
-	if (!r) {
-		k_mutex_unlock(&reg_lock);
-		return ASTER_ENOENT;
-	}
-	/* RUNNING/PAUSED is the runtime's live state, and it marks the record
-	 * before it takes the ctx over (aster_app_start), so a record that is
-	 * STOPPED here is not merely *looking* idle while the runtime is
-	 * loading or tearing it down: nothing is using this app's directory. */
-	if (r->state != ASTER_APP_STATE_STOPPED && r->state != ASTER_APP_STATE_CRASHED) {
-		k_mutex_unlock(&reg_lock);
-		return ASTER_EBUSY;
-	}
-	/* Unpublish before touching the FS: aster_app_start -> aster_app_mgr_find
-	 * runs under this lock, so once the record is gone it can no longer
-	 * pick the app up and start loading from a directory that is being
-	 * deleted underneath it. */
-	for (int i = 0; i < nrecs; i++) {
-		if (strcmp(recs[i].id, id) == 0) {
-			for (int j = i; j < nrecs - 1; j++) {
-				recs[j] = recs[j + 1];
-			}
-			nrecs--;
+/* A case-insensitive FAT lookup can resolve a different spelling of a
+ * sibling. Require the actual directory entry, including for retries. */
+int aster_app_mgr_check_directory(const char *base, const char *id)
+{
+	if (!base || !aster_pkg_id_valid(id))
+		return ASTER_EINVAL;
+	char expected[128];
+	aster_storage_app_dir(expected, sizeof(expected), id);
+	if (strcmp(expected, base))
+		return ASTER_EINVAL;
+	struct fs_dir_t dir;
+	struct fs_dirent ent;
+	int err = fs_stat(base, &ent);
+	if (err)
+		return err == -ENOENT ? ASTER_ENOENT : ASTER_EIO;
+	if (ent.type != FS_DIR_ENTRY_DIR)
+		return ASTER_EINVAL;
+	fs_dir_t_init(&dir);
+	err = fs_opendir(&dir, ASTER_APPS_DIR);
+	if (err)
+		return ASTER_EIO;
+	bool exact = false;
+	while (!(err = fs_readdir(&dir, &ent)) && ent.name[0]) {
+		if (!memchr(ent.name, 0, sizeof(ent.name))) {
+			err = -ENAMETOOLONG;
+			break;
+		}
+		if (ent.type == FS_DIR_ENTRY_DIR && !strcmp(ent.name, id)) {
+			exact = true;
 			break;
 		}
 	}
-	void (*cb)(void) = s_change_cb;
-	k_mutex_unlock(&reg_lock);
+	if (fs_closedir(&dir) || err)
+		return ASTER_EIO;
+	return exact ? ASTER_OK : ASTER_EINVAL;
+}
 
-	char dir[160];
-	aster_storage_app_dir(dir, sizeof(dir), id);
-	int err = rmrf(dir);
-	if (err && err != -ENOENT) {
-		LOG_ERR("uninstall %s: %d", id, err);
-		/* the directory survived (possibly half-deleted): rebuild the
-		 * registry from what is actually on disk -- scan() fires the
-		 * change hook itself */
+static int remove_part(const char *base, const char *leaf, bool tree)
+{
+	char path[160];
+	int n = snprintf(path, sizeof(path), "%s/%s", base, leaf);
+	if (n < 0 || n >= (int)sizeof(path))
+		return -ENAMETOOLONG;
+	struct fs_dirent st;
+	int err = fs_stat(path, &st);
+	if (err)
+		return err == -ENOENT ? 0 : err;
+	if (st.type != (tree ? FS_DIR_ENTRY_DIR : FS_DIR_ENTRY_FILE))
+		return -EINVAL;
+	return tree ? rmrf(path) : fs_unlink(path);
+}
+
+static int remove_empty(const char *path)
+{
+	struct fs_dir_t dir;
+	struct fs_dirent ent;
+	fs_dir_t_init(&dir);
+	int err = fs_opendir(&dir, path);
+	if (err)
+		return err == -ENOENT ? 0 : err;
+	err = fs_readdir(&dir, &ent);
+	int close = fs_closedir(&dir);
+	if (err || close)
+		return err ? err : close;
+	return ent.name[0] ? 0 : fs_unlink(path);
+}
+
+static int remove_program(const char *dir)
+{
+	static const char *const files[] = {
+		"package.ast", "app.aot", "app.wasm", "icon.bin"
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(files); ++i) {
+		int err = remove_part(dir, files[i], false);
+		if (err)
+			return err;
+	}
+	return remove_part(dir, "assets", true);
+}
+
+static int cleanup_uninstalled(const char *base, const char *removed, bool purge)
+{
+	int err = remove_part(base, ".active0", false);
+	if (!err)
+		err = remove_part(base, ".active1", false);
+	for (int slot = 0; slot < 2 && !err; ++slot) {
+		char dir[128];
+		err = aster_versions_dir(dir, sizeof(dir), base, slot);
+		if (!err)
+			err = remove_program(dir);
+		if (!err)
+			err = remove_empty(dir);
+	}
+	if (!err)
+		err = remove_program(base);
+	if (err || !purge)
+		return err;
+	/* The old flat system KV format cannot distinguish id.key from
+	 * id.child.key. Only remove the per-application tree. */
+	static const char *const private_dirs[] = {"data", "cache", "kv"};
+	for (size_t i = 0; i < ARRAY_SIZE(private_dirs); ++i) {
+		err = remove_part(base, private_dirs[i], true);
+		if (err)
+			return err;
+	}
+	err = remove_empty(base);
+	if (!err)
+		err = remove_part(removed, "manifest.json", false);
+	if (!err)
+		err = remove_empty(removed);
+	return err;
+}
+
+static int owned_manifest(const char *dir, const char *id)
+{
+	char json[ASTER_MANIFEST_MAX];
+	int err = read_manifest_at(dir, json, sizeof(json));
+	if (err == -ENOENT)
+		return ASTER_ENOENT;
+	if (err)
+		return err == -EBADMSG ? ASTER_ECORRUPT : ASTER_EIO;
+	uint32_t format, installed;
+	if (aster_json_u32(json, "format", &format) || format != 1 ||
+	    aster_json_u32(json, "installed", &installed) || installed != 1 ||
+	    !manifest_matches(json, id))
+		return ASTER_ECORRUPT;
+	return ASTER_OK;
+}
+
+static int retire_manifest(const char *base, const char *removed, const char *id, int slot)
+{
+	char dir[128], from[160], to[160];
+	if (aster_versions_dir(dir, sizeof(dir), base, slot))
+		return ASTER_EINVAL;
+	int err = owned_manifest(dir, id);
+	if (err)
+		return err;
+	/* A valid later install always wins over an earlier retained receipt. */
+	if (aster_storage_mkdir_p(removed))
+		return ASTER_EIO;
+	snprintf(from, sizeof(from), "%s/manifest.json", dir);
+	snprintf(to, sizeof(to), "%s/manifest.json", removed);
+	err = owned_manifest(removed, id);
+	if (!err) {
+		err = fs_unlink(to);
+	} else if (err == ASTER_ENOENT) {
+		err = 0;
+	} else {
+		return err;
+	}
+	/* Invalidate every fallback before the active manifest is retired.
+	 * Interruption here must still leave the selected version intact. */
+	if (!err && slot != 0)
+		err = remove_part(base, ".active0", false);
+	if (!err && slot != 1)
+		err = remove_part(base, ".active1", false);
+	for (int other = -1; other <= 1 && !err; ++other) {
+		if (other == slot)
+			continue;
+		err = aster_versions_dir(dir, sizeof(dir), base, other);
+		if (!err)
+			err = remove_part(dir, "manifest.json", false);
+		if (!err)
+			err = remove_part(dir, ASTER_INSTALL_MARKER, false);
+	}
+	if (err)
+		return ASTER_EIO;
+	if (fs_rename(from, to)) {
+		/* A failed rename can still have taken effect on media. */
 		aster_app_mgr_scan();
 		return ASTER_EIO;
 	}
-	LOG_INF("uninstalled %s", id);
-	if (cb) {
-		cb();
+	return ASTER_OK;
+}
+
+static int app_uninstall_locked(const char *id, bool purge, uint32_t generation)
+{
+	/* files_lock excludes launch reservations, installs and registry scans.
+	 * Never hold reg_lock across a directory walk. */
+	k_mutex_lock(&reg_lock, K_FOREVER);
+	aster_app_rec_t *r = find_mut(id);
+	if (generation && (!r || r->generation != generation)) {
+		k_mutex_unlock(&reg_lock);
+		return ASTER_ESTATE;
 	}
+	if (r && r->state != ASTER_APP_STATE_STOPPED && r->state != ASTER_APP_STATE_CRASHED) {
+		k_mutex_unlock(&reg_lock);
+		return ASTER_EBUSY;
+	}
+	int slot = r ? r->code_slot : -1;
+	k_mutex_unlock(&reg_lock);
+
+	char base[128], removed[128];
+	aster_storage_app_dir(base, sizeof(base), id);
+	snprintf(removed, sizeof(removed), "%s/%s", REMOVED_DIR, id);
+	int err = aster_app_mgr_check_directory(base, id);
+	if (err && (r || err != ASTER_ENOENT))
+		return err;
+	struct aster_version current;
+	err = aster_versions_prepare(base, &current);
+	if (r) {
+		if (err || current.slot != slot)
+			return err ? ASTER_EIO : ASTER_ESTATE;
+		err = retire_manifest(base, removed, id, slot);
+		if (err)
+			return err;
+		k_mutex_lock(&reg_lock, K_FOREVER);
+		int index = (int)(r - recs);
+		--nrecs;
+		memmove(r, r + 1, (size_t)(nrecs - index) * sizeof(*r));
+		void (*cb)(void) = s_change_cb;
+		k_mutex_unlock(&reg_lock);
+		if (cb)
+			cb();
+	} else {
+		if (!err)
+			return ASTER_ESTATE;
+		if (err != -ENOENT)
+			return ASTER_EIO;
+		err = owned_manifest(removed, id);
+		if (err)
+			return err;
+		/* Every manifest was retired before the receipt was published.
+		 * A new one, even in a damaged/incomplete slot, belongs to a
+		 * later install. Never use an old receipt to delete it. */
+		static const char *const metadata[] = {"manifest.json", ASTER_INSTALL_MARKER};
+		for (int other = -1; other <= 1; ++other) {
+			char dir[128], path[160];
+			if (aster_versions_dir(dir, sizeof(dir), base, other))
+				return ASTER_EINVAL;
+			for (size_t i = 0; i < ARRAY_SIZE(metadata); ++i) {
+				struct fs_dirent st;
+				snprintf(path, sizeof(path), "%s/%s", dir, metadata[i]);
+				err = fs_stat(path, &st);
+				if (err != -ENOENT)
+					return err ? ASTER_EIO : ASTER_ESTATE;
+			}
+		}
+	}
+	err = cleanup_uninstalled(base, removed, purge);
+	if (err) {
+		LOG_ERR("uninstall %s: %d", id, err);
+		return ASTER_EIO;
+	}
+	LOG_INF("uninstalled %s", id);
 	return ASTER_OK;
 }
 
@@ -509,11 +756,23 @@ static void serial_progress(void *context, aster_install_phase phase, uint64_t d
 		aster_deploy_update(phases[phase], done, total, file);
 }
 
-static int power_guarded_install_serial(const char *src_path)
+static int power_guarded_install_serial(const char *src_path, uint64_t *missing)
 {
-	aster_deploy_update(ASTER_DEPLOY_CHECK, 0, 0, src_path);
+	aster_deploy_update(ASTER_DEPLOY_CHECK, 0, 0, missing ? NULL : src_path);
 	aster_app_mgr_files_lock();
-	int err = aster_pkg_install_bundle_progress(src_path, NULL, NULL, serial_progress, NULL);
+	int err;
+#ifdef ASTER_SERIAL_REUSE
+	if (missing)
+		err = aster_pkg_install_reuse_progress(src_path, missing, serial_progress);
+	else
+#endif
+		err = aster_pkg_install_bundle_progress(src_path, NULL, NULL, serial_progress, NULL);
+	if (missing && *missing) {
+		/* Only a cache lookup. No version changed or installation finished. */
+		aster_app_mgr_files_unlock();
+		aster_deploy_update(ASTER_DEPLOY_RECEIVED, 0, 0, NULL);
+		return err;
+	}
 	if (!aster_app_mgr_is_live(NULL)) {
 		int scanned = aster_app_mgr_scan();
 		if (scanned < 0 && !err)
@@ -521,14 +780,6 @@ static int power_guarded_install_serial(const char *src_path)
 	}
 	aster_app_mgr_files_unlock();
 	aster_deploy_finish(err);
-	return err;
-}
-
-static int power_guarded_uninstall(const char *id)
-{
-	aster_app_mgr_files_lock();
-	int err = app_uninstall_locked(id);
-	aster_app_mgr_files_unlock();
 	return err;
 }
 
@@ -694,7 +945,7 @@ int aster_app_mgr_queue_install(const char *owner, const char *package, const ch
 	int r = pending_install.owner[0] ? ASTER_EBUSY : 0;
 	if (!r) {
 		int initial = ASTER_EAGAIN;
-		if (aster_kv_set(owner, "store.install.result", &initial, sizeof(initial))) {
+		if (aster_app_kv_set(owner, "store.install.result", &initial, sizeof(initial))) {
 			aster_app_mgr_files_unlock();
 			return ASTER_EIO;
 		}
@@ -726,7 +977,7 @@ bool aster_app_mgr_finish_install_progress(const char *owner, bool execute,
 	int scanned = aster_app_mgr_scan();
 	if (!r && scanned < 0)
 		r = ASTER_EIO;
-	(void)aster_kv_set(owner, "store.install.result", &r, sizeof(r));
+	(void)aster_app_kv_set(owner, "store.install.result", &r, sizeof(r));
 	memset(&pending_install, 0, sizeof(pending_install));
 	if (notify && !r)
 		notify(context, ASTER_INSTALL_DONE, 0, 0, "");
@@ -748,16 +999,43 @@ int aster_app_mgr_install_serial(const char *path)
 {
 	if (aster_power_activity_begin())
 		return ASTER_EBUSY;
-	int r = power_guarded_install_serial(path);
+	int r = power_guarded_install_serial(path, NULL);
+	aster_power_activity_end();
+	return r;
+}
+
+#ifdef ASTER_SERIAL_REUSE
+int aster_app_mgr_install_reuse(const char *digest, uint64_t *missing)
+{
+	if (!missing)
+		return ASTER_EINVAL;
+	*missing = 0;
+	if (aster_power_activity_begin())
+		return ASTER_EBUSY;
+	int r = power_guarded_install_serial(digest, missing);
+	aster_power_activity_end();
+	return r;
+}
+#endif
+
+int aster_app_mgr_uninstall_ex(const char *id, bool purge_data, uint32_t generation)
+{
+	if (!aster_pkg_id_valid(id))
+		return ASTER_EINVAL;
+	if (aster_power_activity_begin())
+		return ASTER_EBUSY;
+	aster_app_mgr_files_lock();
+	/* The caller may have borrowed recs[i].id, which compaction moves. */
+	char owner[64];
+	strcpy(owner, id);
+	int r = !strcmp(pending_install.owner, owner) ? ASTER_EBUSY :
+	        app_uninstall_locked(owner, purge_data, generation);
+	aster_app_mgr_files_unlock();
 	aster_power_activity_end();
 	return r;
 }
 
 int aster_app_mgr_uninstall(const char *id)
 {
-	if (aster_power_activity_begin())
-		return ASTER_EBUSY;
-	int r = power_guarded_uninstall(id);
-	aster_power_activity_end();
-	return r;
+	return aster_app_mgr_uninstall_ex(id, false, 0);
 }

@@ -559,7 +559,7 @@ static void show(enum page next, const char *ssid)
     } else if (page == WIFI_FORGET_CONFIRM) {
         char saved[33] = {0};
         aster_device_wifi_last_ssid(saved, sizeof(saved));
-        lv_obj_t *card = aster_ui_confirm_card(root, w, h, "忘记网络", saved,
+        lv_obj_t *card = aster_ui_confirm_card(root, w, h, false, "忘记网络", saved,
             "将删除保存的连接密码。再次连接时需要重新输入。", PANEL, FG, MUTED, ACCENT);
         lv_obj_update_layout(card);
         aster_ui_action_button(card, aster_ui_confirm_action(card, &metrics, false), &metrics,

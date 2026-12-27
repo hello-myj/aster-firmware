@@ -9,7 +9,8 @@ class Description(unittest.TestCase):
         decode = (ROOT / 'common/package/aster_pkg_decode.c').read_text()
         parsing = decode[decode.index('static const char *find_key', decode.index('minimal JSON helpers')):decode.index('int aster_json_u32')]
         writing = s[s.index('static int json_string_field'):s.index('static int json_arr')]
-        run_c(r'''
+        identity = ROOT / 'common/package/aster_identity.h'
+        run_c(f'#include "{identity.as_posix()}"\n' + r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

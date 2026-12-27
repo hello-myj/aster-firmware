@@ -88,14 +88,24 @@ void aster_app_mgr_files_unlock(void);
 bool aster_app_mgr_is_live(const char *id);
 /* Selected slot cached by scan; immutable until a serialized registry change. */
 bool aster_app_mgr_code_slot(const char *id, int *slot);
+/* Under files_lock: require the exact APP directory spelling on FAT.
+ * ENOENT is a fresh install, EINVAL an invalid name or alias. */
+int aster_app_mgr_check_directory(const char *base, const char *id);
 int  aster_app_mgr_install(const char *src_path);
 int aster_app_mgr_install_serial(const char *src_path);
+#ifdef ASTER_SERIAL_REUSE
+int aster_app_mgr_install_reuse(const char *digest, uint64_t *missing);
+#endif
 int aster_app_mgr_queue_install(const char *owner,const char *package,const char *resources);
 /* Worker only, after STOPPED/cleanup; returns true when this owner's request
  * was consumed, including a cancelled request. Stores a durable result. */
 bool aster_app_mgr_finish_install(const char *owner,bool execute);
 bool aster_app_mgr_finish_install_progress(const char *owner,bool execute,aster_install_progress_fn notify,void *context);
-int  aster_app_mgr_uninstall(const char *id);
+/* Default uninstall retains private data, cache and per-app KV. A nonzero
+ * generation pins a UI confirmation to the observed registry record.
+ * Use generation zero for explicit CLI removal or retry by exact ID. */
+int aster_app_mgr_uninstall_ex(const char *id, bool purge_data, uint32_t generation);
+int aster_app_mgr_uninstall(const char *id);
 /* read manifest.json fields into rec (used by scan) */
 int  aster_app_mgr_read_manifest(const char *id, aster_manifest_t *m);
 

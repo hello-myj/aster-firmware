@@ -72,6 +72,13 @@ int main(int argc,char **argv){
  assert(!aster_pkg_read_handlers("{\"input_method\":true}",0x800,&handlers) && handlers.input_method);
  assert(!aster_pkg_id_valid("bad..id") && !aster_pkg_id_valid("-bad") && !aster_pkg_id_valid("foo/bar"));
  assert(aster_pkg_id_valid("a.good-1_id"));
+ char identity[64];
+ assert(aster_pkg_read_id("{\"id\": \"test.App\" }",identity) && !strcmp(identity,"test.App"));
+ assert(!aster_pkg_read_id("{\"id\": \"test.App.\"}",identity));
+ assert(!aster_pkg_read_id("{\"id\": \"test.\\u0041pp\"}",identity));
+ assert(!aster_pkg_read_id("{\"id\": \"test.App\"0}",identity));
+ assert(!aster_pkg_read_id("{\"id\":\"a\",\"id\":\"b\"}",identity));
+ assert(!aster_pkg_read_id("{\"id\":\"1234567890123456789012345678901234567890123456789012345678901234\"}",identity));
  assert(aster_pkg_read_permissions("{\"permissions\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\"]}",perms)<0);
  assert(aster_pkg_read_permissions("{\"permissions\":1,\"optional\":[\"net\"]}",perms)<0);
  const char *targets[]={"xtensa","riscv"};

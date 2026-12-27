@@ -32,6 +32,7 @@ static lv_display_t *display;
 static lv_indev_t *pointer;
 static uint32_t pointer_x, pointer_y;
 static bool pressed, app_active;
+static bool redraw_after_error;
 static int (*launch_callback)(const char *);
 static atomic_int perf_request;
 
@@ -203,14 +204,20 @@ static uint32_t tick(void)
     return esp_timer_get_time() / 1000;
 }
 
+static bool ui_visible(void)
+{
+    /* During teardown the guest is still frozen but the sheet has already
+     * been deleted. Do not publish its cleared background before restore. */
+    return !app_active || (aster_qpanel_app_holds_glass() && aster_qpanel_is_open());
+}
+
 static void flush(lv_display_t *d, const lv_area_t *area, uint8_t *pixels)
 {
-    if (!app_active || aster_qpanel_app_holds_glass()) {
+    if (ui_visible()) {
         uint32_t w = area->x2 - area->x1 + 1, h = area->y2 - area->y1 + 1;
         uint64_t start = esp_timer_get_time();
-        uint32_t pitch = lv_display_get_horizontal_resolution(d);
-        const uint8_t *source = pixels + ((size_t)area->y1 * pitch + area->x1) * 2;
-        aster_plat_display_write_at(source, area->x1, area->y1, w, h, pitch);
+        if (aster_idf_present_ui(pixels, area->x1, area->y1, w, h, lv_display_flush_is_last(d)))
+            redraw_after_error = true;
         perf.flush_us += esp_timer_get_time() - start;
         perf.flushes++;
         perf.bytes += (uint64_t)w * h * 2;
@@ -279,8 +286,14 @@ void aster_ui_lvgl_pointer(uint32_t x, uint32_t y, int down)
 
 void aster_ui_lvgl_pump(void)
 {
-    if (display)
-        lv_timer_handler();
+    if (!display)
+        return;
+    if (redraw_after_error) {
+        redraw_after_error = false;
+        if (ui_visible())
+            lv_obj_invalidate(lv_display_get_screen_active(display));
+    }
+    lv_timer_handler();
 }
 
 void aster_ui_lvgl_request_frame(void)
@@ -469,12 +482,12 @@ void aster_idf_ui_before_app(void)
     reset_app_touch();
 }
 
-void aster_idf_ui_after_app(void)
+void aster_idf_ui_after_app(int result)
 {
     app_active = false;
     aster_qpanel_on_app_stop();
     reset_app_touch();
-    aster_launcher_request_show();
+    aster_launcher_app_finished(result);
 }
 
 /* Installer runs on this same UI/APP worker after the guest has stopped.

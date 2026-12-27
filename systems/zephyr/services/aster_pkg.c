@@ -283,6 +283,10 @@ struct install_progress {
 	aster_install_progress_fn notify;
 	void *context;
 	uint64_t done, total;
+#ifdef ASTER_SERIAL_REUSE
+	const char *reuse_digest;
+	uint64_t *missing;
+#endif
 };
 
 static void report_install(struct install_progress *p, aster_install_phase phase, const char *name)
@@ -652,6 +656,24 @@ static int copy_bundle_tree(const char *src, const char *dst, unsigned depth, un
 	return result;
 }
 
+#ifdef ASTER_SERIAL_REUSE
+#include "aster_crypto.h"
+#include <psa/crypto.h>
+
+static int reuse_sha256(const uint8_t *data, size_t size, uint8_t hash[32])
+{
+	size_t written = 0;
+	k_mutex_lock(&aster_crypto_lock, K_FOREVER);
+	bool ok = psa_crypto_init() == PSA_SUCCESS &&
+	          psa_hash_compute(PSA_ALG_SHA_256, data, size, hash, 32, &written) == PSA_SUCCESS &&
+	          written == 32;
+	k_mutex_unlock(&aster_crypto_lock);
+	return ok ? ASTER_OK : ASTER_EIO;
+}
+
+#include "aster_asset_reuse.inc"
+#endif
+
 #ifdef CONFIG_ASTER_PKG_FAULT_INJECTION
 static void pkg_trace(const char *stage)
 {
@@ -714,7 +736,15 @@ static int pkg_install_locked(const char *src_path, const char *resources, const
 	report_install(progress, ASTER_INSTALL_CHECK, src_path);
 	size_t size = 0;
 	pkg_trace("load-source");
-	int err = load_file(src_path, &img, &size);
+	int err;
+#ifdef ASTER_SERIAL_REUSE
+	if (progress && progress->reuse_digest) {
+		err = reuse_load(src_path, progress->reuse_digest, progress->missing, &img, &size);
+		if (err)
+			return err;
+	} else
+#endif
+		err = load_file(src_path, &img, &size);
 	pkg_trace("loaded-source");
 	if (err) {
 		LOG_ERR("install: load %s (%d)", src_path, err);
@@ -783,6 +813,14 @@ static int pkg_install_locked(const char *src_path, const char *resources, const
 	}
 	char base[128], appdir[128];
 	aster_storage_app_dir(base, sizeof(base), m.id);
+	/* FAT may resolve another spelling of an existing directory, including
+	 * one containing only retained private data from an earlier uninstall. */
+	err = aster_app_mgr_check_directory(base, m.id);
+	if (err && err != ASTER_ENOENT) {
+		LOG_ERR("install: stage=prepare operation=check-id app=%s result=%d", m.id, err);
+		aster_psram_free(img);
+		return err;
+	}
 	struct aster_version current;
 	pkg_trace("select-version");
 	err = aster_versions_prepare(base, &current);
@@ -1122,3 +1160,22 @@ int aster_pkg_install_bundle_progress(const char *src, const char *resources, co
 	aster_app_mgr_files_unlock();
 	return result;
 }
+
+#ifdef ASTER_SERIAL_REUSE
+int aster_pkg_install_reuse_progress(const char *digest, uint64_t *missing,
+                                    aster_install_progress_fn notify)
+{
+	if (!digest || !missing || strlen(digest) != 64 ||
+	    strspn(digest, "0123456789abcdef") != 64)
+		return ASTER_EINVAL;
+	*missing = 0;
+	char path[128];
+	snprintf(path, sizeof(path), ASTER_INSTALL_DIR "/%.24s.ast", digest);
+	struct install_progress progress = {
+	        .notify = notify, .reuse_digest = digest, .missing = missing};
+	aster_app_mgr_files_lock();
+	int result = pkg_install_locked(path, NULL, NULL, &progress);
+	aster_app_mgr_files_unlock();
+	return result;
+}
+#endif

@@ -12,7 +12,6 @@
 #include "aster_audio_output.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
 #include "esp_attr.h"
 #include "esp_cache.h"
 #include "esp_err.h"
@@ -36,7 +35,8 @@
 #include <string.h>
 #include "esp_log.h"
 #include "esp_check.h"
-#include "driver/i2c_master.h"
+#include "control_bus.h"
+#include "lcd_pages.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -65,12 +65,9 @@
 #define EXAMPLE_PIN_NUM_LCD_RST CONFIG_ASTER_P4_LCD_RESET_GPIO
 
 /* Touch settings */
-#define EXAMPLE_TOUCH_I2C_NUM (1)
 #define EXAMPLE_TOUCH_I2C_CLK_HZ (CONFIG_ASTER_P4_TOUCH_I2C_HZ)
 
 /* LCD touch pins */
-#define EXAMPLE_TOUCH_I2C_SCL (CONFIG_ASTER_P4_TOUCH_SCL_GPIO)
-#define EXAMPLE_TOUCH_I2C_SDA (CONFIG_ASTER_P4_TOUCH_SDA_GPIO)
 #define EXAMPLE_TOUCH_RST (CONFIG_ASTER_P4_TOUCH_RESET_GPIO)
 #define EXAMPLE_TOUCH_INT (CONFIG_ASTER_P4_TOUCH_INT_GPIO)
 
@@ -81,11 +78,16 @@ static esp_lcd_panel_handle_t lcd_panel = NULL;
 static esp_lcd_panel_io_handle_t io_handle = NULL;
 static esp_lcd_touch_handle_t touch_handle = NULL;
 static esp_lcd_panel_io_handle_t touch_io;
-static const uint8_t *scanout;
+static uint8_t *scanout;
+static bool repaint_scanout, ui_pending;
+static uint32_t copy_errors, copy_recoveries;
+static p4_lcd_pages_t display_pages;
+static uint32_t published_frames, deferred_frames, publish_errors, copied_bytes;
+_Static_assert(EXAMPLE_LCD_V_RES <= 64 * P4_LCD_BAND, "Display exceeds damage tracking capacity");
 
 static const uint8_t *capture_scanout(void)
 {
-    return scanout;
+    return repaint_scanout || ui_pending ? NULL : scanout;
 }
 
 static void example_bsp_enable_dsi_phy_power(void)
@@ -198,8 +200,6 @@ static const st7102_lcd_init_cmd_t lcd_init_cmds[] = {
     {0x29, (uint8_t[]){0x00}, 0, 20},
 };
 
-static SemaphoreHandle_t lcd_copy_done;
-static bool lcd_dma2d;
 static DRAM_ATTR uint32_t panel_scans;
 static uint32_t scan_start, touch_reads, touch_idle, touch_errors;
 static int64_t scan_since;
@@ -219,6 +219,8 @@ static void display_perf_reset(void)
     scan_start = __atomic_load_n(&panel_scans, __ATOMIC_RELAXED);
     scan_since = esp_timer_get_time();
     touch_reads = touch_idle = touch_errors = 0;
+    copy_errors = copy_recoveries = 0;
+    published_frames = deferred_frames = publish_errors = copied_bytes = 0;
 }
 
 static void display_perf_report(void)
@@ -231,17 +233,12 @@ static void display_perf_report(void)
         (unsigned long)scans, (unsigned long long)(elapsed / 1000),
         (unsigned)EXAMPLE_TOUCH_I2C_CLK_HZ, (unsigned long)touch_reads, (unsigned long)touch_idle,
         (unsigned long)touch_errors);
-}
-
-static bool IRAM_ATTR lcd_copy_complete(esp_lcd_panel_handle_t panel,
-                                        esp_lcd_dpi_panel_event_data_t *event, void *user)
-{
-    (void)panel;
-    (void)event;
-    (void)user;
-    BaseType_t woke = pdFALSE;
-    xSemaphoreGiveFromISR(lcd_copy_done, &woke);
-    return woke == pdTRUE;
+    printf("LCD COPY errors=%lu recovered=%lu pending=%u pages=%u submitted=%lu "
+           "deferred=%lu failed=%lu copied=%lu\n",
+           (unsigned long)copy_errors, (unsigned long)copy_recoveries,
+           (unsigned)(repaint_scanout || ui_pending),
+           (unsigned)P4_LCD_PAGES, (unsigned long)published_frames, (unsigned long)deferred_frames,
+           (unsigned long)publish_errors, (unsigned long)copied_bytes);
 }
 
 static esp_err_t app_lcd_init(void)
@@ -298,7 +295,7 @@ static esp_err_t app_lcd_init(void)
         .virtual_channel = 0,
         .in_color_format = MIPI_DPI_PX_FORMAT,
         .out_color_format = MIPI_DPI_PX_FORMAT,
-        .num_fbs = 1,
+        .num_fbs = P4_LCD_PAGES,
         .video_timing =
             {
                 .h_size = EXAMPLE_LCD_H_RES,
@@ -333,23 +330,21 @@ static esp_err_t app_lcd_init(void)
                       "LCD init failed");
     ESP_GOTO_ON_ERROR(esp_lcd_panel_reset(lcd_panel), err, TAG, "LCD init failed");
     ESP_GOTO_ON_ERROR(esp_lcd_panel_init(lcd_panel), err, TAG, "LCD init failed");
-    lcd_copy_done = xSemaphoreCreateBinary();
-    if (lcd_copy_done) {
-        const esp_lcd_dpi_panel_event_callbacks_t callbacks = {
-            .on_color_trans_done = lcd_copy_complete, .on_refresh_done = lcd_refresh_done};
-        esp_err_t accelerated =
-            esp_lcd_dpi_panel_register_event_callbacks(lcd_panel, &callbacks, NULL);
-        if (accelerated == ESP_OK)
-            accelerated = esp_lcd_dpi_panel_enable_dma2d(lcd_panel);
-        lcd_dma2d = accelerated == ESP_OK;
-        if (!lcd_dma2d) {
-            const esp_lcd_dpi_panel_event_callbacks_t none = {.on_refresh_done = lcd_refresh_done};
-            esp_lcd_dpi_panel_register_event_callbacks(lcd_panel, &none, NULL);
-            ESP_LOGW(TAG, "DMA2D unavailable (%s); CPU copy retained",
-                     esp_err_to_name(accelerated));
-        } else
-            ESP_LOGI(TAG, "DMA2D framebuffer copy enabled");
+    /* Scanout is owned by the panel for its entire lifetime. Only refresh
+     * notifications are needed; a borrowed draw buffer never enters a DMA queue. */
+    const esp_lcd_dpi_panel_event_callbacks_t callbacks = {.on_refresh_done = lcd_refresh_done};
+    ESP_GOTO_ON_ERROR(esp_lcd_dpi_panel_register_event_callbacks(lcd_panel, &callbacks, NULL),
+                      err, TAG, "LCD refresh callback failed");
+    void *frame[3] = {NULL, NULL, NULL};
+    ESP_GOTO_ON_ERROR(esp_lcd_dpi_panel_get_frame_buffer(lcd_panel, P4_LCD_PAGES,
+                                                         &frame[0], &frame[1], &frame[2]), err, TAG,
+                      "LCD scanout missing");
+    for (unsigned i = 0; i < P4_LCD_PAGES; ++i) {
+        ESP_GOTO_ON_FALSE(frame[i], ESP_ERR_INVALID_STATE, err, TAG, "LCD scanout unavailable");
+        display_pages.pages[i].data = frame[i];
     }
+    scanout = frame[0];
+    p4_lcd_damage(&display_pages, 0, EXAMPLE_LCD_V_RES);
     ESP_GOTO_ON_ERROR(esp_lcd_panel_disp_on_off(lcd_panel, true), err, TAG, "LCD init failed");
 
     // 打开背光
@@ -379,20 +374,14 @@ static esp_err_t app_touch_init(void)
     vTaskDelay(pdMS_TO_TICKS(100));
 #endif
 
-    const i2c_master_bus_config_t i2c_bus_config = {
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .i2c_port = EXAMPLE_TOUCH_I2C_NUM,
-        .scl_io_num = EXAMPLE_TOUCH_I2C_SCL,
-        .sda_io_num = EXAMPLE_TOUCH_I2C_SDA,
-        .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
-    };
     i2c_master_bus_handle_t i2c_bus;
-    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&i2c_bus_config, &i2c_bus), TAG, "I2C bus init failed");
+    ESP_RETURN_ON_ERROR(osptek_control_bus(&i2c_bus), TAG, "I2C bus init failed");
 
     esp_err_t probe = i2c_master_probe(i2c_bus, ESP_LCD_TOUCH_IO_I2C_ST7123_ADDRESS, 100);
     ESP_LOGI(TAG, "ST7123 I2C probe 0x%02X: %s", ESP_LCD_TOUCH_IO_I2C_ST7123_ADDRESS,
              esp_err_to_name(probe));
+    if (probe != ESP_OK)
+        return probe;
 
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_ST7123_CONFIG();
@@ -420,33 +409,85 @@ static esp_err_t app_touch_init(void)
             },
     };
 
+    esp_err_t err = esp_lcd_touch_new_i2c_st7123(tp_io_handle, &tp_cfg, &touch_handle);
+    if (err != ESP_OK) {
+        esp_lcd_panel_io_del(tp_io_handle);
+        return err;
+    }
     touch_io = tp_io_handle;
-    return esp_lcd_touch_new_i2c_st7123(tp_io_handle, &tp_cfg, &touch_handle);
+    return ESP_OK;
 }
 
-/* DMA2D can copy pitched rectangles in one operation. Wait for completion
- * before returning: LVGL and WASM may immediately reuse the source pixels. */
+/* The LCD never scans the LVGL canvas. Retire the previous scanout only
+ * after the DPI driver has accepted a complete replacement. If scans stop,
+ * keep the current frame, return to the UI loop, and retry on the next draw. */
+static int present_ui(const uint8_t *canvas, uint32_t y, uint32_t height, bool last)
+{
+    p4_lcd_damage(&display_pages, y, height);
+    ui_pending = true;
+    if (!last)
+        return 0;
+    int slot = p4_lcd_writable(&display_pages, __atomic_load_n(&panel_scans, __ATOMIC_RELAXED));
+    /* Two UI requests can arrive in one scan, e.g. a named screenshot or
+     * the last frame of a gesture. Wait only if every page is protected.
+     * Never take a page early, even if the refresh interrupt is lost. */
+    if (slot < 0) {
+        int64_t start = esp_timer_get_time();
+        do {
+            vTaskDelay(1);
+            slot = p4_lcd_writable(&display_pages,
+                                   __atomic_load_n(&panel_scans, __ATOMIC_RELAXED));
+        } while (slot < 0 && esp_timer_get_time() - start < 40000);
+    }
+    if (slot < 0) {
+        deferred_frames++;
+        return -1;
+    }
+    p4_lcd_page_t *page = &display_pages.pages[slot];
+    copied_bytes += p4_lcd_copy(page, canvas, EXAMPLE_LCD_H_RES * 2, EXAMPLE_LCD_V_RES);
+    /* A panel-owned input triggers cache writeback and page selection.
+     * There is no asynchronous copy hook or borrowed source in the driver. */
+    if (esp_lcd_panel_draw_bitmap(lcd_panel, 0, 0, EXAMPLE_LCD_H_RES, EXAMPLE_LCD_V_RES,
+                                  page->data) != ESP_OK) {
+        publish_errors++;
+        return -1;
+    }
+    p4_lcd_published(&display_pages, slot, __atomic_load_n(&panel_scans, __ATOMIC_RELAXED));
+    scanout = page->data;
+    repaint_scanout = false;
+    ui_pending = false;
+    published_frames++;
+    return 0;
+}
+
+/* Apps and decoders may free their pixels as soon as this call returns. */
 static int present_pixels(const uint8_t *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                           uint32_t pitch)
 {
-    if (lcd_dma2d)
-        xSemaphoreTake(lcd_copy_done, 0);
-    esp_err_t result =
-        esp_lcd_panel_draw_bitmap_2d(lcd_panel, x, y, x + w, y + h, pixels, pitch, h, 0, 0, w, h);
-    if (result != ESP_OK)
-        return -1;
-    if (lcd_dma2d) {
-        /* A successful submission owns the source until its completion ISR;
-         * don't time out and permit a caller to free a still-live buffer. */
-        xSemaphoreTake(lcd_copy_done, portMAX_DELAY);
-        /* DMA wrote the scanout. Drop stale CPU lines before snapshot/restore.
-         * Entire panel rows are 64-byte aligned, including narrow updates. */
-        void *frame = NULL;
-        if (esp_lcd_dpi_panel_get_frame_buffer(lcd_panel, 1, &frame) == ESP_OK)
-            esp_cache_msync((uint8_t *)frame + y * EXAMPLE_LCD_H_RES * 2,
-                            h * EXAMPLE_LCD_H_RES * 2,
-                            ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    p4_lcd_damage(&display_pages, y, h);
+    ui_pending = false;
+    const size_t stride = EXAMPLE_LCD_H_RES * 2;
+    uint8_t *first = scanout + y * stride;
+    if (w == EXAMPLE_LCD_H_RES && pitch == w) {
+        if (first != pixels)
+            memcpy(first, pixels, h * stride);
+    } else {
+        for (uint32_t row = 0; row < h; row++)
+            memcpy(first + row * stride + x * 2, pixels + (size_t)row * pitch * 2, w * 2);
     }
+    /* A failed writeback leaves valid pixels in the CPU view. Retry the full
+     * panel once, then carry the damage into the next present. This never
+     * retains a caller pointer. Some board profiles have 128-byte lines. */
+    const int flags = ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED;
+    if (!repaint_scanout &&
+        esp_cache_msync(first + x * 2, (h - 1) * stride + w * 2, flags) == ESP_OK)
+        return 0;
+    if (!repaint_scanout)
+        copy_errors++;
+    repaint_scanout = esp_cache_msync(scanout, EXAMPLE_LCD_V_RES * stride, flags) != ESP_OK;
+    if (repaint_scanout)
+        return -1;
+    copy_recoveries++;
     return 0;
 }
 
@@ -501,7 +542,7 @@ static void lcd_color_bars(void)
             break;
         }
     }
-    /* present_pixels waits for DMA completion. The delay is only for viewing. */
+    /* The delay is only for viewing. */
     heap_caps_free(pixels);
     vTaskDelay(pdMS_TO_TICKS(200));
 }
@@ -547,6 +588,7 @@ void app_main(void)
         .width = CONFIG_ASTER_DISPLAY_WIDTH,
         .height = CONFIG_ASTER_DISPLAY_HEIGHT,
         .present = present_pixels,
+        .present_ui = present_ui,
         .system_info = &identity,
         .backlight = osptek_backlight,
         .touch_frame = ret == ESP_OK ? read_touch_frame : NULL,
@@ -556,11 +598,7 @@ void app_main(void)
     };
     /* The runtime owns touch reads; do not poll the controller from app_main. */
     aster_idf_set_io(&io);
-    void *frame = NULL;
-    if (esp_lcd_dpi_panel_get_frame_buffer(lcd_panel, 1, &frame) == ESP_OK) {
-        scanout = frame;
-        aster_idf_set_capture(capture_scanout);
-    }
+    aster_idf_set_capture(capture_scanout);
     ESP_LOGI(TAG, "Aster RGB565 display ready; touch=%s",
              io.touch_frame ? "ready (5 points)" : "unavailable");
     osptek_storage_start();

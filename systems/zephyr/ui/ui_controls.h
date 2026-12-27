@@ -90,14 +90,15 @@ static inline lv_obj_t *aster_ui_page_title(lv_obj_t *parent, aster_ui_rect_t re
 }
 
 /* The card owns its scrollable message and the stationary action row. */
-static inline lv_obj_t *aster_ui_confirm_card(lv_obj_t *parent, int width, int height,
+static inline lv_obj_t *aster_ui_confirm_card(lv_obj_t *parent, int width, int height, bool extra_action,
                                              const char *title, const char *name,
                                              const char *message, uint32_t bg,
                                              uint32_t fg, uint32_t dim, uint32_t accent)
 {
     const aster_ui_metrics_t m = aster_ui_metrics(width, height);
     const int w = m.content_w;
-    int h = aster_ui_px(m.scale, 224);
+    const int extra = extra_action ? m.tap + m.gap : 0;
+    int h = aster_ui_px(m.scale, 224) + extra;
     if (h > height - 2 * m.margin)
         h = height - 2 * m.margin;
     lv_obj_t *card = aster_ui_container(parent, (aster_ui_rect_t){(width - w) / 2,
@@ -107,7 +108,7 @@ static inline lv_obj_t *aster_ui_confirm_card(lv_obj_t *parent, int width, int h
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, m.gap * 2, 0);
     lv_obj_t *text = aster_ui_scroll_column(card, (aster_ui_rect_t){m.margin, m.margin,
-         w - m.margin * 2, h - m.margin * 2 - m.tap - m.gap}, m.gap);
+         w - m.margin * 2, h - m.margin * 2 - m.tap - m.gap - extra}, m.gap);
     const int line_w = w - m.margin * 2;
     aster_ui_control_label(text, title, line_w, m.title_font, accent);
     if (name && *name)

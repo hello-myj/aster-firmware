@@ -2776,6 +2776,38 @@ static int32_t n_img_render(wasm_exec_env_t env, uint32_t path_off, uint32_t pat
 
 /* ============ kv ============ */
 
+static bool kv_key(wasm_exec_env_t env, uint32_t off, uint32_t len, char *key)
+{
+	/* app_str may stop at its buffer limit or the last byte of guest memory.
+	 * Require the terminator for the -1 form and forbid embedded NULs otherwise. */
+	if (len == UINT32_MAX) {
+		wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+		uint64_t end;
+		if (!inst || !wasm_runtime_get_app_addr_range(inst, off, NULL, &end) || end <= off)
+			return false;
+		size_t limit = end - off > ASTER_APP_KV_KEY_MAX + 1 ? ASTER_APP_KV_KEY_MAX + 1 : end - off;
+		const uint8_t *p = buf(env, off, limit);
+		const uint8_t *nul = p ? memchr(p, 0, limit) : NULL;
+		if (!nul)
+			return false;
+		len = nul - p;
+	}
+	return len && len <= ASTER_APP_KV_KEY_MAX &&
+	       app_str(env, off, len, key, ASTER_APP_KV_KEY_MAX + 1) >= 0 && !memchr(key, 0, len);
+}
+
+static int32_t kv_result(int err)
+{
+	switch (err) {
+	case 0: return ASTER_OK;
+	case -EINVAL: return ASTER_EINVAL;
+	case -ENOENT: return ASTER_ENOENT;
+	case -ENOMEM: return ASTER_ENOMEM;
+	case -ENOSPC: return ASTER_ENOSPC;
+	default: return ASTER_EIO;
+	}
+}
+
 static int32_t n_kv_set(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len, uint32_t val_off,
                         uint32_t val_len)
 {
@@ -2786,12 +2818,12 @@ static int32_t n_kv_set(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len,
 	if (!aster_ctx_perm(ctx, ASTER_PERM_KV)) {
 		return ASTER_EPERM;
 	}
-	char key[64];
-	const uint8_t *val = buf(env, val_off, val_len);
-	if (app_str(env, key_off, key_len, key, sizeof(key)) < 0 || !val) {
+	char key[ASTER_APP_KV_KEY_MAX + 1];
+	const uint8_t *val = val_len ? buf(env, val_off, val_len) : NULL;
+	if (!kv_key(env, key_off, key_len, key) || (val_len && !val)) {
 		return ASTER_EINVAL;
 	}
-	return aster_kv_set(ctx->id, key, val, val_len) ? ASTER_EIO : ASTER_OK;
+	return kv_result(aster_app_kv_set(ctx->id, key, val, val_len));
 }
 
 static int32_t n_kv_get(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len, uint32_t dst_off,
@@ -2804,14 +2836,14 @@ static int32_t n_kv_get(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len,
 	if (!aster_ctx_perm(ctx, ASTER_PERM_KV)) {
 		return ASTER_EPERM;
 	}
-	char key[64];
-	uint8_t *dst = buf(env, dst_off, dst_max);
-	if (app_str(env, key_off, key_len, key, sizeof(key)) < 0 || !dst) {
+	char key[ASTER_APP_KV_KEY_MAX + 1];
+	uint8_t *dst = dst_max ? buf(env, dst_off, dst_max) : NULL;
+	if (!kv_key(env, key_off, key_len, key) || (dst_max && !dst)) {
 		return ASTER_EINVAL;
 	}
 	size_t out = 0;
-	int err = aster_kv_get(ctx->id, key, dst, dst_max, &out);
-	return err ? ASTER_ENOENT : (int32_t)out;
+	int err = aster_app_kv_get(ctx->id, key, dst, dst_max, &out);
+	return err ? kv_result(err) : (int32_t)out;
 }
 
 static int32_t n_kv_delete(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len)
@@ -2823,11 +2855,11 @@ static int32_t n_kv_delete(wasm_exec_env_t env, uint32_t key_off, uint32_t key_l
 	if (!aster_ctx_perm(ctx, ASTER_PERM_KV)) {
 		return ASTER_EPERM;
 	}
-	char key[64];
-	if (app_str(env, key_off, key_len, key, sizeof(key)) < 0) {
+	char key[ASTER_APP_KV_KEY_MAX + 1];
+	if (!kv_key(env, key_off, key_len, key)) {
 		return ASTER_EINVAL;
 	}
-	return aster_kv_delete(ctx->id, key) ? ASTER_EIO : ASTER_OK;
+	return kv_result(aster_app_kv_delete(ctx->id, key));
 }
 
 /* ============ appmgr (ABI 1.2, permission "appmgr") ============ */

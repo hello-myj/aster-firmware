@@ -37,15 +37,71 @@ static bool wifi_connected;
 static int audio_volume = 70;
 static bool empty_catalog;
 static unsigned launch_attempts;
+static unsigned removals;
+static bool purged;
+static bool watch_cards;
+static unsigned watched_updates, dimmest_card;
+static bool deferred, recovered;
+static bool restoring;
+static unsigned restored_frames;
+
+/* Watch the actual scanout after every submitted rectangle, not only after
+ * the animation settles. A clear or an empty intermediate card must never
+ * reach the P4 panel. This is a software check, not a physical scan trace. */
+static void check_card_coverage(void)
+{
+    unsigned lit = 0;
+    for (unsigned row = 120; row < 340; row += 4)
+        for (unsigned col = 80; col < 400; col += 4) {
+            uint16_t p = pixels[row * panel_w + col];
+            lit += (p >> 11) + ((p >> 6) & 31) + (p & 31) > 24;
+        }
+    if (!watched_updates || lit < dimmest_card)
+        dimmest_card = lit;
+    ++watched_updates;
+}
 
 static int present(const uint8_t *source, uint32_t left, uint32_t top, uint32_t width,
                    uint32_t height, uint32_t pitch)
 {
     if (left + width > panel_w || top + height > panel_h || pitch < width)
         return -1;
+    if (restoring) {
+        /* An empty LVGL tree during close must never reach the panel. */
+        if (left || top || width != panel_w || height != panel_h || pitch != panel_w)
+            abort();
+        for (unsigned i = 0; i < width * height; i++)
+            if (((const uint16_t *)source)[i] != 0x001f)
+                abort();
+        ++restored_frames;
+    }
+    /* The UI must never start a render pass in the live scanout. */
+    if ((uintptr_t)source >= (uintptr_t)pixels &&
+        (uintptr_t)source < (uintptr_t)pixels + panel_bytes())
+        abort();
     for (unsigned row = 0; row < height; row++)
         memcpy(pixels + (top + row) * panel_w + left, source + row * pitch * 2, width * 2);
+    if (watch_cards)
+        check_card_coverage();
     return 0;
+}
+
+/* P4 publishes once per drawing pass. Hold one completed canvas back to
+ * check recovery without clearing the visible image. Other boards still
+ * run the pitched rectangle path. */
+static int present_canvas(const uint8_t *canvas, uint32_t y, uint32_t height, bool last)
+{
+    if (!height || y + height > panel_h || canvas == (uint8_t *)pixels)
+        abort();
+    if (!last)
+        return 0;
+    if (watch_cards && !deferred) {
+        deferred = true;
+        return -1;
+    }
+    if (deferred && y == 0 && height == panel_h)
+        recovered = true;
+    return present(canvas, 0, 0, panel_w, panel_h, panel_w);
 }
 
 static int touch(uint32_t *out_x, uint32_t *out_y)
@@ -345,13 +401,37 @@ static bool host_app_snapshot(int index, aster_service_app_t *out)
     if (empty_catalog || !aster_app_mgr_snapshot(index, &record))
         return false;
     *out = (aster_service_app_t){.state = record.state, .has_icon = record.has_icon,
-                                .has_aot = record.has_aot};
+                                .has_aot = record.has_aot, .generation = record.generation};
     memcpy(out->id, record.id, sizeof(out->id));
     memcpy(out->name, record.name, sizeof(out->name));
     memcpy(out->description, record.description, sizeof(out->description));
     memcpy(out->version, record.version, sizeof(out->version));
     memcpy(out->category, record.category, sizeof(out->category));
     return true;
+}
+
+static bool host_app_find(const char *id, aster_service_app_t *out)
+{
+    for (int i = 0; i < host_app_count(); i++)
+        if (host_app_snapshot(i, out) && !strcmp(id, out->id))
+            return true;
+    return false;
+}
+
+static int host_app_uninstall(const char *id, bool purge_data, uint32_t generation)
+{
+    aster_service_app_t app;
+    if (!host_app_find(id, &app) || !generation || generation != app.generation)
+        return ASTER_ESTATE;
+    ++removals;
+    purged = purge_data;
+    if (purge_data) {
+        /* Commit succeeded; storage failed during later private cleanup. */
+        empty_catalog = true;
+        aster_launcher_on_registry_change();
+        return ASTER_EIO;
+    }
+    return 0;
 }
 
 static int host_mutex_create(aster_os_mutex_t *mutex) { (void)mutex; return 0; }
@@ -462,6 +542,47 @@ static bool check_home_feedback(const char *directory)
            !save(directory, "launch-error");
 }
 
+static bool press_action(const char *label)
+{
+    if (!feedback_fits(label))
+        return false;
+    lv_obj_t *button = lv_obj_get_parent(find_label(aster_ui_lvgl_screen(), label));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    pump(80);
+    return true;
+}
+
+static bool check_removal(const char *directory)
+{
+    int h = aster_ui_launcher_status_height(panel_w, panel_h);
+    const aster_ui_launcher_home_t home = aster_ui_launcher_home(panel_w, panel_h, h, 24);
+    for (int step = 0; step < 3; step++) {
+        x = home.stage.x + home.stage.w / 2;
+        y = home.status_h + home.stage.y + home.stage.h / 2;
+        contact = true;
+        pump(720);
+        contact = false;
+        pump(90);
+        if (!feedback_fits("卸载") || !feedback_fits("取消") || !feedback_fits("同时清除数据…"))
+            return false;
+        if (step == 0) {
+            if (save(directory, "uninstall") || !press_action("同时清除数据…") ||
+                !press_action("取消") || removals)
+                return false;
+        } else if (step == 1) {
+            if (!press_action("卸载") || removals != 1 || purged)
+                return false;
+        } else if (!press_action("同时清除数据…") || removals != 1 ||
+                   save(directory, "purge-confirm") || !press_action("确认清除") ||
+                   removals != 2 || !purged || !feedback_fits("已卸载，清理未完成"))
+            return false;
+    }
+    empty_catalog = false;
+    aster_launcher_on_registry_change();
+    pump(100);
+    return true;
+}
+
 static bool check_calibration(const char *directory)
 {
     if (panel_w > panel_h)
@@ -518,6 +639,7 @@ static const aster_os_ops_t ui_os = {
 static const aster_services_ops_t ui_services = {
     .size = sizeof(ui_services), .version = ASTER_SERVICES_API_VERSION, .name = "idf-ui-test",
     .app_count = host_app_count, .app_snapshot = host_app_snapshot, .app_start = launch,
+    .app_find = host_app_find, .app_uninstall = host_app_uninstall,
     .registry_callback = aster_app_mgr_set_change_cb, .app_code_dir = aster_storage_app_code_dir,
     .storage_mounted = aster_storage_mounted, .kv_get = aster_kv_get, .kv_set = aster_kv_set,
     .kv_delete = aster_kv_delete,
@@ -540,7 +662,8 @@ int main(int argc, char **argv)
         if (aster_app_mgr_install(path))
             return 10;
     }
-    const aster_idf_io_t io = {.width = panel_w, .height = panel_h, .present = present, .touch = touch};
+    const aster_idf_io_t io = {.width = panel_w, .height = panel_h, .present = present, .touch = touch,
+                               .present_ui = panel_w == 480 ? present_canvas : NULL};
     aster_idf_set_io(&io);
     aster_idf_set_capture(capture);
     if (aster_idf_ui_init(launch))
@@ -565,11 +688,49 @@ int main(int argc, char **argv)
         fputs("host empty category or launch feedback failed\n", stderr);
         return 20;
     }
+    if (!check_removal(argv[1])) {
+        fputs("host uninstall confirmation or private-data choice failed\n", stderr);
+        save(argv[1], "removal-failed");
+        return 22;
+    }
     /* Cross more entries than the visible five, then revisit them. Exercise
      * real bake/retire/rebind paths, and require cached pixels to be reused. */
+    watch_cards = panel_w == 480 && panel_h == 480;
     for (unsigned i = 0; i < 20; i++) {
         aster_launcher_step_page(1);
         pump(350);
+    }
+    if (watch_cards) {
+        for (int direction = -1; direction <= 1; direction += 2) {
+            contact = true;
+            x = 216;
+            for (int delta = -60; delta <= 60; delta += 12) {
+                y = 232 + direction * delta;
+                pump(20);
+            }
+            contact = false;
+            pump(400);
+        }
+        /* Drag the launch handle horizontally, then return it before
+         * releasing. The selected card moves without starting an app. */
+        int status = aster_ui_launcher_status_height(panel_w, panel_h);
+        aster_ui_launcher_home_t home = aster_ui_launcher_home(panel_w, panel_h, status, 24);
+        unsigned attempts = launch_attempts, updates = watched_updates;
+        y = home.status_h + home.launch.y + home.launch.h / 2;
+        contact = true;
+        for (int i = 0; i <= 20; ++i) {
+            x = home.launch.x + home.launch.h / 2 + 10 * (i < 10 ? i : 20 - i);
+            pump(25);
+        }
+        contact = false;
+        pump(350);
+        if (launch_attempts != attempts || watched_updates < updates + 8)
+            return 27;
+        printf("CARD horizontal updates=%u launches=0\n", watched_updates - updates);
+        watch_cards = false;
+        printf("CARD coverage updates=%u minimum=%u samples=4400\n", watched_updates, dimmest_card);
+        if (watched_updates < 40 || dimmest_card < 1100 || !deferred || !recovered)
+            return 26;
     }
     uint32_t bakes, hits, cached;
     aster_launcher_art_stats(&bakes, &hits, &cached);
@@ -631,7 +792,11 @@ int main(int argc, char **argv)
     memcpy(snapshot, pixels, panel_bytes());
     if (aster_idf_run_wasm(argv[2]) || memcmp(snapshot, pixels, panel_bytes()))
         return 8;
+    restoring = true;
     aster_qpanel_close(true);
+    restoring = false;
+    if (restored_frames != 1)
+        return 28;
     for (unsigned i = 0; i < panel_w * panel_h; i++)
         if (pixels[i] != 0x001f)
             return 9;
@@ -639,7 +804,7 @@ int main(int argc, char **argv)
         fputs("host exit dialog did not isolate the swipe from the next tap\n", stderr);
         return 17;
     }
-    aster_idf_ui_after_app();
+    aster_idf_ui_after_app(ASTER_OK);
     aster_idf_ui_before_app();
     for (unsigned i = 0; i < 5; i++) {
         aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COPY, 1048576, 4194304,
@@ -666,7 +831,29 @@ int main(int argc, char **argv)
         return 14;
     aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COMMIT, 4194304, 4194304, "aster.opentyrian");
     aster_idf_ui_install_end();
-    aster_idf_ui_after_app();
+    aster_idf_ui_after_app(ASTER_ETIMEDOUT);
+    pump(150);
+    lv_obj_t *home = aster_ui_lvgl_screen();
+    if (!find_label(home, "应用无响应，已停止") || save(argv[1], "timeout"))
+        return 18;
+    aster_idf_ui_before_app();
+    aster_idf_ui_after_app(ASTER_ENOMEM);
+    pump(120);
+    if (!find_label(home, "内存不足，稍后重试") || find_label(home, "应用无响应，已停止"))
+        return 19;
+    aster_idf_ui_before_app();
+    aster_idf_ui_after_app(ASTER_EABI);
+    /* A successful handoff before the next idle tick supersedes old errors. */
+    aster_idf_ui_before_app();
+    aster_idf_ui_after_app(ASTER_OK);
+    pump(120);
+    if (find_label(home, "版本不支持，请更新应用") || find_label(home, "内存不足，稍后重试"))
+        return 20;
+    aster_idf_ui_before_app();
+    aster_idf_ui_after_app(ASTER_ECANCELLED);
+    pump(120);
+    if (find_label(home, "启动失败，请重试"))
+        return 21;
     puts(
         "PASS native FLUX render, pull-down gesture, APP overlay freeze/restore and panel-canvas hint fallback");
     return 0;

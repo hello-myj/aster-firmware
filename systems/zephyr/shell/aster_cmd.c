@@ -439,13 +439,13 @@ static int cmd_app_install(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_app_uninstall(const struct shell *sh, size_t argc, char **argv)
 {
-	if (argc < 2) {
-		shell_error(sh, "usage: aster app uninstall <id>");
+	if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "--purge-data"))) {
+		shell_error(sh, "usage: aster app uninstall <id> [--purge-data]");
 		return -EINVAL;
 	}
-	int err = aster_app_mgr_uninstall(argv[1]);
+	int err = aster_app_mgr_uninstall_ex(argv[1], argc == 3, 0);
 	if (err == ASTER_OK) {
-		shell_print(sh, "uninstalled");
+		shell_print(sh, "uninstalled (private data %s)", argc == 3 ? "removed" : "kept");
 	} else {
 		shell_error(sh, "uninstall failed: %d (%s)", err, aster_err_str(err));
 	}
@@ -1088,7 +1088,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
                   cmd_app_fault),
 #endif
         SHELL_CMD_ARG(install, NULL, "install <path.ast>", cmd_app_install, 2, 0),
-        SHELL_CMD_ARG(uninstall, NULL, "uninstall <id>", cmd_app_uninstall, 2, 0),
+        SHELL_CMD_ARG(uninstall, NULL, "uninstall <id> [--purge-data]", cmd_app_uninstall, 2, 1),
         SHELL_CMD_ARG(start, NULL, "start <id>", cmd_app_start, 2, 0),
         SHELL_CMD_ARG(stop, NULL, "stop <id>", cmd_app_stop, 2, 0),
         SHELL_CMD_ARG(pause, NULL, "pause <id>", cmd_app_pause, 2, 0),

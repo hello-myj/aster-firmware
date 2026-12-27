@@ -820,7 +820,7 @@ static int download(context *c)
         return rc;
     if (!resources_complete())
         return -ENOEXEC;
-    if ((rc = aster_kv_set("aster.store", "store.url", c->market, strlen(c->market) + 1)))
+    if ((rc = aster_app_kv_set("aster.store", "store.url", c->market, strlen(c->market) + 1)))
         return rc;
     /* Save only the non-secret resource endpoint. Wi-Fi credentials belong
      * to the platform's existing profile persistence. */

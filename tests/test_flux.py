@@ -90,6 +90,39 @@ int main(void) {
 }
 ''')
 
+    def test_q16_span_matches_scalar_sampling(self):
+        source = (ROOT/'systems/zephyr/ui/flux_draw.c').read_text()
+        clip = source[source.index('static inline bool clip_axis('):
+                      source.index('static void FLUX_FAST draw565_rows(')]
+        run_c(r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdbool.h>
+''' + clip + r'''
+int main(void) {
+ const int steps[]={0,1,-1,65535,-65535,65536,-65536,65537,-65537,16777216,-16777216};
+ for(int aa=0;aa<=1;aa++) for(int size=140;size<=360;size+=220) {
+  const int low=aa?-65536:0,high=(size<<16)-1;
+  for(unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++) {
+   int step=steps[i];
+   const int starts[]={INT32_MIN,INT32_MAX,low-1,low,high,high+1,low-37*step,high-37*step};
+   for(unsigned j=0;j<sizeof(starts)/sizeof(*starts);j++) {
+    /* A preceding axis may already have narrowed this row. */
+    int left=13,right=471,first=-1,last=-1;
+    for(int x=left;x<=right;x++) {
+     int64_t s=starts[j]+(int64_t)x*step;
+     if(s<low || s>high) continue;
+     if(first<0) first=x;
+     last=x;
+    }
+    assert(clip_axis(starts[j],step,low,high,&left,&right)==(first>=0));
+    if(first>=0) assert(left==first && right==last);
+   }
+  }
+ }
+}
+''')
+
     def test_fused_draw_clips_blends_and_falls_back(self):
         source=(ROOT/'systems/zephyr/ui/flux_draw.c').read_text()
         declaration = re.search(r'static struct\s*\{\s*const void\s*\*source;', source)
@@ -207,11 +240,12 @@ int main(void) {
  assert(dst[323+20*322+20]==swap16(0xf800));
  aster_flux_draw_forget(src);
  assert(prepared[0].source==NULL && prepared[0].detail==NULL);
- /* Sparse content in several eight-row bands must produce identical
-  * output with and without long uniform-margin skips, at either tilt. */
+ /* Separated details within a band leave long uniform runs in the middle.
+  * Compare prepared skips against unprepared sampling at either tilt. */
  static uint16_t reference[322*482];
  for(int y=18;y<125;y++) for(int x=91;x<210;x++)
   if((x+y)%7) src[y*360+x]=(uint16_t)(x*37+y*131);
+ for(int y=0;y<140;y++) src[y*360+310]=src[y*360+323]=0x1234;
  d.scale_x=d.scale_y=221;d.pivot=(point){180,70};d.opa=173;
  coords=(lv_area_t){-20,110,339,249};
  for(int angle=-140;angle<=140;angle+=280) {
