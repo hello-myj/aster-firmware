@@ -2,11 +2,13 @@
 
 商城与应用清单使用本板的运行时标识 `osptek-p4-st7102`。初装版本由[下载源配置](../../docs/distribution-config.md)和对应板型的初始化清单决定。同为 RISC-V 的 FAKE POD 使用独立配置。
 
-鱼鹰光电 P4C5 的设备标识为 `osptek-p4-st7102`，应用目标为 `riscv`。主线采用 RGB565。桌面、五点触摸、SD、外接 C5 联网、商城安装及 AOT 游戏已有实机验证。固件的 `feat/osptek-p4-rgb666-validation` 和 SDK 的 `feat/p4-rgb888-rendering` 保存颜色实验。
+鱼鹰光电 P4C5 的设备标识为 `osptek-p4-st7102`，应用目标为 `riscv`。主线采用 RGB565。桌面、五点触摸、SD、外接 C5 联网、商城安装及 AOT 游戏已有实机验证。历史颜色实验曾使用固件的 `feat/osptek-p4-rgb666-validation` 和 SDK 的 `feat/p4-rgb888-rendering` 分支。
 
 采用 ESP-IDF 6.0：现有 ST7102/ST7123 例程、P4 MIPI-DSI 和 C5 ESP-Hosted
 驱动均可直接复用。Zephyr 保留原 S3 目标；共享的应用、文件、图形和音频逻辑
 通过独立的 IDF 组件接入，未把原 S3 平台切换到 IDF。
+
+[固件 5.0.0](../../release/NOTES.md) 的整机镜像适用于 P4 v3.x。SDK 5.0.2 可用 `aster firmware download --board osptek-p4` 获取镜像。空卡可使用 [RISC-V 离线包](../../docs/offline-sd.zh-CN.md)。本轮实机更新仅写应用分区，沿用已验收的[二级引导器修复](../../docs/p4-boot-analysis.zh-CN.md)。六轮桌面基准测得 38.1–38.5 FPS，面板约 60 Hz。以下早期测试数据保留各自的版本和配置。
 
 ## 通过 USB 复制 SD 卡文件
 
@@ -107,10 +109,10 @@ RISC-V AOT 已在 P4 v3.2 执行：600 帧显示诊断达到帧数上限后返�
 - FLUX 桌面、字体、触摸手势、快捷设置、返回桌面及原生 Wi-Fi 设置页。
 - ST7102 RGB565 显示与 ST7123 五点触摸；保留控制器固定槽位，错误读数不合成为抬手。
 - RGB565 surface、脏矩形、居中等比缩放和反向触摸映射；原图形引擎、字体、BMP/JPEG/PNG。
-- WASM 和 RISC-V AOT，应用生命周期、暂停/恢复、停止、回调超时终止与资源清理。
+- RISC-V AOT，应用生命周期、暂停/恢复、停止、回调超时终止与资源清理。
 - SD 文件、目录、应用沙箱、权限、KV；ASTP 安装、扫描、卸载与双版本代码目录。
 - C5 SDIO Wi-Fi、扫描/连接/保存配置/重连/忘记、受密码保护的本地 AP；SNTP 时钟。
-- 原有 TCP/UDP、HTTP/HTTPS、MQTT/MQTTS、WebSocket/WSS 服务和六个网络 ABI 导入。
+- TCP/UDP、HTTP/HTTPS、MQTT/MQTTS、WebSocket/WSS 和 Wi-Fi 共用一个网络域入口 `env.aster_net_call`。
 - ES8311/I2S 支持播放、录音和音效。板级媒体服务可从 SD 卡播放 MP3、WAV 和 FLAC，支持 32、44.1、48 kHz 输入。立体声混合后送入单声道 DAC，I2S 以 16 位输出。音乐 APP 中双击歌词正文可进出全屏动态歌词。
 
 C5 主机固定使用 ESP-Hosted 2.12.9，与板包提供的协处理器版本相同。
@@ -159,9 +161,7 @@ mem-dump
 
 ## AOT
 
-默认 `CONFIG_WAMR_ENABLE_AOT=y`，同时保留快速解释器。
-加载已安装应用时优先 `app.aot`；只有在进入 guest 之前加载/实例化失败时才回退
-`app.wasm`。运行过 guest 之后的异常不会重试，避免重复副作用。
+正式镜像启用 `CONFIG_WAMR_ENABLE_AOT=y` 并关闭解释器。设备执行与目标匹配的 `app.aot`，包中的 `app.wasm` 可供桌面模拟器执行。
 
 ```bash
 # 固件仓库：为单个诊断 WASM 生成 P4 AOT
@@ -173,16 +173,16 @@ python tools/build.py apps/hello --target riscv --aot
 目标为 RV32、ILP32F、M/A/F/C，启用软件内存/栈边界检查。
 配套的 Aster wamrc 也会给私有内存模块插入循环终止检查。工具对 AOT 编译副本
 设置有上限的私有内存，并打开 thread manager。原 portable WASM 不变，不引入 guest
-线程。加载器拒绝不满足该配置的 AOT。P4 的解释器已关闭，安装器拒绝缺少匹配 AOT 的包，运行时也拒绝 portable WASM；AOT 加载失败直接报错，不再回退。
+线程。加载器拒绝不满足该配置的 AOT。安装器要求包内有匹配的 AOT，加载失败时直接报错。
 
 新 AOT 只在启动时分配初始线性内存，随后与系统共用 PSRAM 分配器按需扩容。旧共享内存 AOT 仍采用兼容路径。使用 `tests/fixtures/app-psram` 可构建诊断包，该包实际增长并读写新增页，超过 16 MiB 后才以状态 0 退出。
 
-鱼鹰 P4C5 实测初始 Guest 线性内存为 1.5 MiB，运行中扩到 20 MiB 并校验新增页；超过本机容量的申请失败后原数据仍可读取。进出该 APP 前后的空闲 PSRAM 分别为 31,005,752 和 31,004,696 字节。原先安装的黄金矿工、2048 和 Freedoom 均从旧 AOT 启动并正常退出。实机记录在本机 `build/app-psram/p4-probe.log` 和 `build/app-psram/p4-old-apps.log`。
+早期鱼鹰 P4C5 内存探针实测初始 Guest 线性内存为 1.5 MiB，运行中扩到 20 MiB 并校验新增页；超过本机容量的申请失败后原数据仍可读取。进出该 APP 前后的空闲 PSRAM 分别为 31,005,752 和 31,004,696 字节。原先安装的黄金矿工、2048 和 Freedoom 均从旧 AOT 启动并正常退出。实机记录在本机 `build/app-psram/p4-probe.log` 和 `build/app-psram/p4-old-apps.log`。
 
 桌面「设置 → 设备信息」显示片内堆、PSRAM 堆、空闲及最大连续空闲块，另列出固件版本、编译时间、板型和 ABI。系统更新项为预留状态。
 
 IDF 6 的动态可执行堆与 `CONFIG_ESP_SYSTEM_MEMPROT` 互斥；这个私有配置关闭了该项。
-AOT 代码从 PSRAM 分配，逐段验证 MMU 的物理连续性及指令地址映射；写回数据缓存、使指令缓存失效并对双核执行 `fence.i` 后才进入代码。不再因较大的游戏代码挤占内部 SRAM 而回退解释器。实机已从 PSRAM 执行 GoldMiner 0.1.5（代码 100288 B）和商城（58560 B）。旧版 GoldMiner 菜单约 10.7 FPS，应用优化版帧率待测；日志在忽略的 build/osptek-p4/hardware/goldminer-015-psram-aot.log 与 store-psram-aot.log。AOT 是原生机器码，必须来自受信任的编译/包来源。当前默认未强制包签名；
+AOT 代码从 PSRAM 分配，逐段验证 MMU 的物理连续性及指令地址映射；写回数据缓存、使指令缓存失效并对双核执行 `fence.i` 后才进入代码。不再因较大的游戏代码挤占内部 SRAM 而回退解释器。早期实机已从 PSRAM 执行 GoldMiner 0.1.5（代码 100288 B）和商城（58560 B）。该次 GoldMiner 菜单约 10.7 FPS；日志在忽略的 build/osptek-p4/hardware/goldminer-015-psram-aot.log 与 store-psram-aot.log。AOT 是原生机器码，必须来自受信任的编译/包来源。当前默认未强制包签名；
 头部、权限和软件边界检查不能把任意原生 AOT 变成安全沙箱。
 
 ## SD 卡与命令
@@ -216,13 +216,13 @@ Wi-Fi 工作在后台；连接成功后才保存凭据。热点从桌面 Wi-Fi �
 SD 挂载不会自动格式化。此端口支持 SD 安装和共享 UART 上的 ASTERFS 3 应用包传输；
 尚未提供独立 USB-CDC 文件服务和完整的硬件调试命令集。
 
-共享下载串口支持现有 SDK 的 `ASTERPING / ASTERPUT`、512 字节逐块 ACK、CRC32
+以下 SDK 命令在应用工程目录运行，将 `PORT` 换成已核对的下载串口。共享下载串口支持 SDK 的 `ASTERPING / ASTERPUT`、512 字节逐块 ACK、CRC32
 及 `.part` 断点续传。只接收 SD 根目录或 `/SD:/aster/install/` 下的 `.ast` 安装包，
 拒绝路径穿越、直接覆盖已安装应用目录及其他类型文件。完整校验通过后才发布包文件。
 UART 正文直接读驱动，保留二进制 CR/LF/NUL；接收期间由控制台线程独占输入。
 
 ```text
-python tools/deploy.py dist/riscv/aster.touchtest.ast --target riscv --port COM11 --run
+aster deploy dist/riscv/aster.touchtest.ast --target riscv --port PORT --run
 ```
 
 以上命令在 SDK 仓库运行，端口按实际设备修改。P4 控制台提供标准提示符

@@ -4,7 +4,7 @@
 
 ## 接口与生命周期
 
-ABI 4.6 提供 `aster_audio_capture_open/read/finish/close` 四个导入。一次 open 只启动并预热一次 ADC。采集线程按 DMA 块把数据写入有界 FIFO，APP 在自己的事件循环读完整 PCM 帧。采集线程不访问 guest 内存，不做文件 I/O。板级方法通过 `aster_device_ops_t` 注册，没有持续采集实现的设备可以省略相关方法。旧的定长录音接口保持原语义。
+SDK 的 `aster_audio_capture_open/read/finish/close` 四个函数在 ABI 5 中共用音视频域 `env.aster_media_call`。一次 open 只启动并预热一次 ADC。采集线程按 DMA 块把数据写入有界 FIFO，APP 在自己的事件循环读完整 PCM 帧。采集线程不访问 guest 内存，不做文件 I/O。板级方法通过 `aster_device_ops_t` 注册，没有持续采集实现的设备可以省略相关方法。旧的定长录音接口保持原语义。
 
 每个会话只允许一个所有者。两块板优先保证音频硬件的独占访问。录音期间，提示音和争用相同时钟的播放请求会让出设备。finish 请求停止生产，read 可以继续排空；close 回收设备和缓冲，包括 APP 异常退出时。过载会结束这段连续采样，APP 能先保存有效前缀、再向用户报告错误。相邻读取之间不会静默跳过数据。
 

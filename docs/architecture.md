@@ -18,7 +18,7 @@
 
 ## 内部动态内存与运行时
 
-两款 ESP32-S3 板的内核堆为 96 KiB，位于 SRAM 尾部；其余区域交给 libc `malloc`。`aster sys mem` 分别报告内核堆和 libc 堆。WAMR、APP 线性内存和 LVGL 主池使用 PSRAM。
+两款 ESP32-S3 板的内核堆为 96 KiB，位于 SRAM 尾部；其余区域交给 libc `malloc`。`aster sys mem` 分别报告内核堆和 libc 堆。WAMR、APP 线性内存和 LVGL 主池使用 PSRAM。Wi-Fi、HTTP、网络和校时线程的栈从按内核对齐分配的片内堆获取，避免依赖 libc 堆中连续的 8 KiB 空间。校时线程结束后释放其栈，常驻工作线程复用各自的栈。
 
 ## 硬件型号与工作模式
 
@@ -31,7 +31,7 @@
 - `fakepod-s31`：FAKE POD NANO PRO，ESP-IDF，460×460，支持可选系统播放器和经典蓝牙音频。
 <!-- hardware-models:end -->
 
-S3 硬件使用 `--target xtensa`，P4/S31 使用 `--target riscv`。硬件型号由固件配置选择，SDK 不接受板卡名作为编译目标。
+S3 硬件使用 `--target xtensa`，P4/S31 使用 `--target riscv`。固件按硬件型号选择，SDK 的 `--target` 指定 CPU。`aster build` 可用 `--hardware` 细化目标，`aster firmware` 用 `--board` 选择整机镜像。5.0.0 为立创 S3、鱼鹰 P4C5 和 FAKE POD S31 提供[正式镜像和两份离线卡包](offline-sd.zh-CN.md)。
 
 无屏、横屏、竖屏是同一固件的工作模式，不能通过创建多个产品 ID 或编译目标实现。它们共用驱动、内存、运行时和服务。显示模式不参与 APP 包的硬件身份判断。
 
@@ -88,7 +88,7 @@ SD 资源提供源字体全覆盖的 12/14/16/18/20/24/28/32/40/48px 字库；�
 
 开机仅注册字号和加载小型区间索引。每个被请求字号独立申请 PSRAM 缓存，位图预算 `clamp(px*px*48, 8192, 49152)`，最多 192 个字形，附加动态索引和 A8 scratch。完整字形记录与位图按需从 SD 读取，LRU 淘汰并压紧空间，不加载整套度量表，也不整批清空。
 
-桌面不保留运行中 APP 不需要的字形缓冲：隐藏桌面后、APP init 前开始缓存会话并预热按实际屏幕选择的 body/title 字号，APP 额外请求的字号独立申请。启动失败和正常/异常退出均释放会话缓存。返回桌面再申请和预热，稳定字体对象与小型区间索引保留。缓存创建、使用和释放都在共享 WAMR/LVGL worker 串行发生；shell 状态读取稳定槽位的统计快照，不解引用可释放字形存储。
+隐藏桌面后、APP init 前开始缓存会话。应用按实际字号分配活动缓存，启动失败和正常或异常退出时均释放会话缓存。P4C5 切入应用前最多保留 64 KiB 的桌面字形记录与位图快照，切回时按需恢复。快照空间不足时可重新读卡。稳定字体对象与小型区间索引保留。缓存创建、使用和释放都在共享 WAMR/LVGL worker 串行发生；shell 状态读取稳定槽位的统计快照，不解引用可释放字形存储。
 
 冷字形目前同步读 SD，启动预热减少常见场景的冷读；大量新字符首次显示仍有加载成本。`aster sys fonts` 报告每档资源覆盖和缓存占用。Native USB 的 stop-and-wait 文件传输保持 512-byte ACK 协议，等待下一 USB packet 时短轮询并让出 CPU，避免每个 64-byte packet 产生 1ms 等待。
 

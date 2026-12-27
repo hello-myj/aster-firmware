@@ -1,6 +1,6 @@
 # 下载源与 TLS 证书配置
 
-鱼鹰光电 P4C5、FAKE POD NANO PRO（ESP-IDF）及立创实战派（Zephyr）从同一份[分发配置](../config/distribution.json)生成默认源和信任根。ABI 5 默认地址指向华为云 OBS 的 `aster-source-v5.json`。设备先读此入口，再按板型和架构读取同一快照内的文件。
+鱼鹰光电 P4C5、FAKE POD NANO PRO（ESP-IDF）及立创实战派（Zephyr）从同一份[分发配置](../config/distribution.json)生成默认源和信任根。ABI 5 默认地址指向华为云 OBS 的 [aster-source-v5.json](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json)。设备先读此入口，再按板型和架构读取同一快照内的文件。
 
 旧系统继续使用原有入口。初始化或修复时，设备只把完整匹配旧官方地址的保存值迁移到当前默认地址，保留自定义源。安装商城需要通过 ABI 和原生代码检查。
 
@@ -10,7 +10,7 @@
 
 ```json
 {
-  "source_url": "https://example.com/aster-source.json",
+  "source_url": "https://example.com/aster-source-v5.json",
   "ca_bundle": "certificates/roots.pem"
 }
 ```
@@ -36,8 +36,8 @@ GitHub 和 OBS 下载。替换时应保留仍在使用的服务所需的信任�
 
 ## 已有设备优先级
 
-- 固件：设备保存的资源源地址优先于构建默认值。
-- 商城：设备保存的 `store.url` 优先于应用构建默认值。
+- 固件优先使用保存的自定义地址。初始化或修复时，旧官方地址会切换到 ABI 5 默认源，成功后保存所选地址和计划中的商城目录地址。
+- 商城 0.3.11 在启动时用新入口替代 `store.url` 中完整匹配的旧官方地址，不重写该键。自定义商城目录继续有效。商城自更新使用构建时的官方入口。
 - 首次配网页面可填写资源服务器地址；商城设置可保存新地址，无需重新编译。
 - 在立创实战派、鱼鹰 P4C5 和 FAKE POD 上，用 `aster sys setup-source URL` 更换资源源并校验、补齐依赖。
   用 `aster sys setup-status` 查询进度和错误码。鱼鹰 P4C5 和 FAKE POD 也兼容原有的 `aster ui` 写法。

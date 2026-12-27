@@ -1,6 +1,6 @@
 # 共享首次开机引导
 
-空卡开机时，鱼鹰 P4C5、立创实战派和 FAKE POD NANO PRO 的公网配置均提供十份 CPFont 和商城 0.3.6。已完成初始化的设备保留已装商城。固件版本、应用版本和线上资源快照分别维护。[首次开机配置](distribution-config.md) · [线上发布记录](https://github.com/hello-myj/aster-releases/blob/main/docs/obs-distribution.md)
+空卡开机时，鱼鹰 P4C5、立创实战派和 FAKE POD NANO PRO 的公网配置均提供十份 CPFont 和商城 0.3.11。健康卡可保留已装的兼容商城。固件版本、应用版本和线上资源快照分别维护。[首次开机配置](distribution-config.md) · [线上发布记录](https://github.com/hello-myj/aster-releases/blob/main/docs/obs-distribution.md)
 
 鱼鹰光电 P4C5、立创实战派和 FAKE POD NANO PRO 共用此引导。
 源码不内置商城，不内置完整 APP 字体；SD 卡必须存在。
@@ -25,7 +25,7 @@ Zephyr 使用本机 API；IDF 使用现有 compat 与 connectivity/runtime 实�
 
 ## 运行行为
 
-1. 后台检查 SD、十个完整字体及已安装的本机 AOT 商城。健康卡直接进入 Launcher。
+1. 后台检查 SD、十份字体和已安装的本机 ABI 5 AOT 商城。健康卡直接进入 Launcher。启用 `CONFIG_ASTER_BOOT_WITHOUT_STORE` 的 P4C5 在字体齐全、无待恢复任务时也能启动无商城桌面。
 2. 新卡显示欢迎，点击开始后启动带随机密码的热点。屏幕显示 Wi-Fi QR、名称、密码、URL。
 3. 手机在设备 Web 页面扫描/输入 Wi-Fi，填写资源服务地址，提交后可离开页面。
 4. 后台先下载字体，再下载商城；主线程持续驱动 LVGL 与触摸。
@@ -34,27 +34,28 @@ Zephyr 使用本机 API；IDF 使用现有 compat 与 connectivity/runtime 实�
 7. 完成后退出引导、释放临时线程栈与缓冲、关闭热点，进入 Launcher。
 
 SD 上的 `aster.setup.pending` KV 标记在修改资源前写入，字体、商城和服务器配置全部成功后
-才移除。它保证安装中断后不会因文件已存在而跳过最后的配置。已健康运行的旧卡没有该标记，
-继续离线启动。已经连接过网络的卡会等待平台的异步重连，避免把连接中的 EBUSY 当成缺少配置。
+才移除。它保证安装中断后不会因文件已存在而跳过最后的配置。已初始化的卡在依赖检查通过且没有该标记时可以离线启动。已经连接过网络的卡会等待平台的异步重连，避免把连接中的 EBUSY 当成缺少配置。
 网页请求有超时，表单错误不会被状态轮询覆盖；成功状态会保留，热点延迟关闭以便手机读到结果。
 
 没有 SD 时显示插卡提示，不自动格式化。下载与已有应用/存档目录隔离。
 启动检查读取字体头与末记录/文件边界，不在每次启动完整扫描约 92 MiB；下载时做完整摘要校验。
 这不是通用固件 OTA，当前只初始化完整字库与商城依赖。
 
-## 公共资源源
+## 公共资源地址
 
-未配置资源服务器的新卡在 Web 配网中默认使用：
+ABI 5 未配置资源服务器的新卡在 Web 配网中默认使用以下地址。
 
 ```text
-https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source.json
+https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json
 ```
+
+旧版 `aster-source.json` 根入口继续服务 ABI 4.x。ABI 5 快照目录内的描述文件名仍为 `aster-source.json`。用户设置的其他自定义地址会保留。[默认值和迁移规则](distribution-config.md)
 
 以 `.json` 结尾的入口采用静态协议，其余地址继续使用本地动态服务器协议。
 入口描述符将下载锁定到单个 Release；原生流程检查板型、CPU、ABI、屏幕、能力、
 固定字体路径及 SHA256，再按内容寻址的 blob 下载。服务器不需要接收设备凭据。
 新卡仍从欢迎页开始，不会因有默认 URL 就跳过手机配网；健康卡不访问公网。
-首次连接 HTTPS 前最多等待 30 秒校时，保留证书、主机名和时间验证。
+首次引导的 HTTPS 下载前最多等待 30 秒校时。立创 S3 的普通安全连接在系统时间尚未同步时可异步等待最多 12 秒，仍受请求自身超时限制。两条路径都保留证书、主机名和时间验证。
 
 串口输入 `aster sys setup-status` 可查看初始化阶段、错误码、配网热点状态和已下载字节数。
 已有设备先停止 APP，再执行 `aster sys setup-source URL`，可复用保存的 Wi-Fi、验证已有字体、补齐缺失文件，
@@ -66,7 +67,7 @@ GitHub 的跨域重定向保留 Range/If-Range，清除认证、Cookie 等其余
 APP ABI 的 URL/请求头限制没有改变，TCP/HTTP 正文队列也没有扩大。
 增加的是请求存活期间的 PSRAM 上下文容量；没有为此扩大常驻 SRAM 池或线程栈。
 
-下面是 2026-11-10 的 GitHub 镜像验证记录。当前 OBS 发布操作见 [发布仓库](https://github.com/hello-myj/aster-releases)。GitHub 镜像操作见 SDK `docs/github-distribution.md` 和 `aster-releases` 仓库 Actions。
+下面是 2026-11-10 的 GitHub 镜像验证记录。当前 OBS 发布操作见 [发布仓库](https://github.com/hello-myj/aster-releases)。历史 GitHub 镜像仅通过 `aster-releases` 的手动工作流维护，普通提交只运行分发检查。
 2026-11-10 首次 Actions 任务 `42832391485` 已完成，公开 Release
 `public-42832391485-1` 含 45 个附件；主机实测字体 Range 数据与本地源一致。
 早期 GitHub 源实测中，P4 已通过公网清单校验并下载、安装商城 0.2.0；lckfb 字体下载遇到网络停顿，
@@ -85,6 +86,7 @@ P4 使用现有 `tools/bringup.py osptek-p4 build`，lckfb 使用 `tools/firmwar
 无板测试：
 
 ```sh
+mkdir -p build/host
 cc -std=c11 -Wall -Wextra -Werror -I common/setup tests/setup_core_host.c common/setup/aster_setup_core.c -o build/host/setup-core
 build/host/setup-core
 cc -std=c11 -Wall -Wextra -Werror -I common/setup tests/setup_json_host.c common/setup/aster_setup_json.c -o build/host/setup-json
@@ -156,5 +158,5 @@ P4 使用 IDF 的 FAT 格式化接口，lckfb 使用 FatFS FAT32；两者均不�
 这是单文件实测，不是优化后整套约 92 MiB 资源的耗时承诺。lckfb 当前 SD 总线配置为
 1 位、10 MHz；原测该文件读回约 1.08 MB/s。保留完整读回 SHA256，不通过省略校验提速。
 此改动仅优化共享首次开机下载器；商城 APP 自己的资源下载循环并未因此自动改成合并写入。
-最终版已烧录 lckfb，复测字体及商城载荷下载、全部资源校验和商城安装均通过，返回 phase=9；
-测速临时副本已删除。P4 使用同一份下载器源码，已编译通过，尚未烧录此速度调整。
+该次优化版已烧录 lckfb，复测字体及商城载荷下载、全部资源校验和商城安装均通过，返回 phase=9；
+测速临时副本已删除。当时 P4 的同一份下载器源码只完成了编译。固件 5.0.0 的实际验证范围见[发行记录](../release/NOTES.md)。

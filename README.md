@@ -2,7 +2,7 @@
 
 当前 ABI 为 5.0.0。系统、存储、硬件、图形、音视频和网络共使用六个 WASM 入口。SDK 保留类型化的 C API。应用按 CPU 架构重编，固件按开发板构建。详见[服务协议、权限和验证方法](docs/service-abi.zh-CN.md)。
 
-**[下载固件 5.0.0](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0)** · [空白 SD 卡离线安装指南](docs/offline-sd.zh-CN.md) · [版本说明](release/NOTES.md)
+**[下载固件 5.0.0](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0)** · [空白 SD 卡离线安装指南](docs/offline-sd.zh-CN.md) · [版本说明](release/NOTES.md) · [SDK 5.0.2](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.2)
 
 从 4.x 升级时，请先保留重要数据。原应用需要用 ABI 5 SDK 重编或从新商城安装。系统使用[独立的 ABI 5 商城源](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json)，旧设备可继续使用原来的源。
 
@@ -12,6 +12,8 @@
 - **鱼鹰光电 P4C5**。ESP-IDF 6.0，ST7102 480×480，外接 C5 提供 Wi-Fi。应用目标 `riscv`，设备标识 `osptek-p4-st7102`。[接线、构建与烧录](boards/osptek_p4/README.md)
 - **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。板上可使用本地播放器、经典蓝牙音频和 USB 读卡器。[板级说明](boards/fakepod_s31/README.md)
 - **微雪 ESP32-S3-Touch-LCD-3.5B**。Zephyr 实验性配置，应用目标 `xtensa`。使用 `boards/waveshare_35b/selection.conf` 单独构建。[板级说明](boards/waveshare_35b/README.md)
+
+5.0.0 提供前三款板的整机镜像。P4C5 用于 P4 v3.x，立创 S3 使用独立的 Xtensa 包。P4C5 和 S31 可共用 RISC-V 离线 SD 包，两者的固件镜像不同。P4C5 和立创 S3 已实机验证，S31 本轮只做了编译和离线检查。微雪板保留源码配置。
 
 ## 开发与验证
 
@@ -25,6 +27,18 @@
 从桌面顶部下拉打开设置，选择「触摸校准」。在有 SD 卡的设备上，可保存校准结果或恢复默认。接上串口时，也可从桌面执行 `aster ui touch-calibrate` 打开同一向导。
 
 每个黄色十字轻点两次。取样后用五个独立位置比较当前设置与新设置。向导在新设置命中数至少相同、总偏差没有增加时开放保存。校准参数按板型保存在当前设备的 SD 卡上，开机加载，桌面、系统手势和 APP 共用。校准保留屏幕边界，触控芯片上报相同坐标的位置仍会映射到同一点。
+
+## 使用发行包
+
+解压 [SDK 5.0.2](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.2) 并按包内说明配置命令行。Windows 可直接在 SDK 目录用 `.\aster.exe`，Linux 用 `./aster`。以下示例列出可用镜像并只下载 P4C5 版本。
+
+```text
+aster --version
+aster firmware list
+aster firmware download --board osptek-p4 --output images
+```
+
+烧录前保存重要数据，核对芯片修订、板型和实际连接的设备。可用 `aster firmware flash --board osptek-p4 --port PORT`，把 `PORT` 换成已确认的端口。立创 S3 和 FAKE POD 分别用 `lckfb-s3`、`fakepod-s31`。三个发行 BIN 均从 `0x0` 写入。P4 与 S31 的完整镜像包含启动程序和分区信息，不能用单独编译出的应用分区文件替代。
 
 ## 构建与烧录
 
@@ -40,9 +54,9 @@ Zephyr 正式构建可以用 `python tools/firmware.py build --release-version 5
 
 ## 首次开机与应用安装
 
-在已发布初始化资源的板上插好 SD 卡，首次开机按屏幕提示用手机连接设备热点，在网页填写 Wi-Fi。设备从默认 OBS 源下载并校验系统字体和本机商城，完成后进入桌面。已有完整资源的卡可离线启动。自建服务或更换证书见 [首次开机](docs/first-boot-setup.md) 和 [下载源配置](docs/distribution-config.md)。
+在已发布初始化资源的板上插好 SD 卡，首次开机按屏幕提示用手机连接设备热点，在网页填写 Wi-Fi。设备从默认 OBS 源下载并校验系统字体和本机商城 0.3.11，完成后进入桌面。已有完整资源的卡可离线启动。自建服务或更换证书见 [首次开机](docs/first-boot-setup.md) 和 [下载源配置](docs/distribution-config.md)。
 
-开发者可从 SDK 通过串口安装 AOT 包。以下以 RISC-V 为例，立创板使用 `xtensa`。固件在安装时核对架构、ABI 和包完整性，在启动时核对清单中的 `supported_boards` 和 `requires`。
+[从工程到设备](docs/quickstart.md)介绍 SDK 5.0.2 和 ABI 5 源码模拟器的用法。开发者可从 SDK 通过串口安装 AOT 包。以下以 RISC-V 为例，立创板使用 `xtensa`。固件在安装时核对架构、ABI 和包完整性，在启动时核对清单中的 `supported_boards` 和 `requires`。
 
 ```text
 aster deploy dist/riscv/<应用>.ast --target riscv --port <串口> --run
@@ -50,7 +64,7 @@ aster deploy dist/riscv/<应用>.ast --target riscv --port <串口> --run
 
 ## 显示和 Wi-Fi
 
-设备 shell：
+以下显示切换命令适用于支持运行期切换的 Zephyr 板型。
 
 ```text
 aster display headless
@@ -66,11 +80,11 @@ aster sys info
 
 鱼鹰 P4C5 的 RGB565 光栅后端可并行绘制两个独立条带。APP 查询 `ASTER_FEATURE_GRAPHICS_ACCEL` 和后端限制，按设备能力选择双条带、单条带或软件绘制。应用负责场景更新、投影和裁剪，结果通过 surface 接口显示。[板级适配](docs/platform-adapter-api.md#可选-rgb565-光栅加速) · [3D 基准测试](https://github.com/hello-myj/aster-apps/tree/main/GraphicsBench)
 
-`aster_cli_exec` 提供应用内设备查询和控制。APP 在清单中申请 `cli`，重连 Wi-Fi 还需 `wifi` 权限。固件按命令清单处理请求。[SDK 开发手册](https://github.com/hello-myj/aster-sdk/blob/main/docs/app-development.md#abi-47-图形加速和-app-cli)
+`aster_cli_exec` 提供应用内设备查询和控制。APP 在清单中申请 `cli`，重连 Wi-Fi 还需 `wifi` 权限。固件按命令清单处理请求。[SDK 开发手册](https://github.com/hello-myj/aster-sdk/blob/main/docs/app-development.md#图形加速和-app-cli)
 
 ## 网络
 
-网络通信和 Wi-Fi 配置都通过 `env.aster_net_call`，权限分别为 `net` 和 `wifi`。SDK 提供连接、收发、状态、取消和关闭函数。设备 shell 可用 `aster net` 做诊断。
+网络通信和 Wi-Fi 配置都通过 `env.aster_net_call`，权限分别为 `net` 和 `wifi`。SDK 提供连接、收发、状态、取消和关闭函数。以下 `aster net` 诊断示例对应 Zephyr shell。IDF 板的可用命令以各板说明为准。
 
 - [TCP/UDP](docs/network-transport-cli.zh-CN.md)
 - [HTTP/HTTPS](docs/network-http-cli.zh-CN.md)

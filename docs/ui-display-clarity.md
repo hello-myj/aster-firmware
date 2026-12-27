@@ -21,7 +21,7 @@ python tools/resources.py
 python tools/firmware.py build --config boards/waveshare_35b/usb-debug.conf --build-dir build/waveshare-openomf
 ```
 
-WSL 的工程不位于 west 工作区时，设置 `ZEPHYR_BASE=/home/myj/zephyrproject/zephyr`，并启用对应 Python 虚拟环境。正常发布使用设备对应的 selection 配置；本次保留已验证的 USB 调试配置。
+WSL 的工程不位于 west 工作区时，将 `ZEPHYR_BASE` 设为本机 Zephyr 源码目录，并启用对应 Python 虚拟环境。正常发布使用设备对应的 selection 配置；本次保留已验证的 USB 调试配置。
 
 将 `dist/sdcard/` 内容复制到 SD 卡根目录。实际改变的文件是 `aster/fonts/ui_14.cpfont`、`ui_16.cpfont`、`ui_18.cpfont`、`ui_20.cpfont`，合计约 15.61MiB；12px 本来已使用相同微调，其他尺寸不变。刷固件不会自动更新 SD 字库，二者需要一起交付。字体按需缓存，不会将这四个完整文件加载进 RAM。
 

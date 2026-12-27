@@ -77,18 +77,18 @@ IDs. Missing or empty descriptions leave the introduction blank. Quote and
 backslash characters are escaped when writing the normalized JSON. This metadata
 addition does not change the WASM ABI or package format version.
 
-Selected fields from the published RISC-V Store 0.3.3 package:
+Selected fields from the RISC-V Store 0.3.11 package for ABI 5 follow. The SDK release number can change independently of the ABI.
 
 ```json
 {
   "id": "aster.store",
   "name": "Aster 商城",
-  "version": "0.3.3",
+  "version": "0.3.11",
   "product": "aster",
   "target_id": "riscv",
   "abi": {
-    "min": "4.3",
-    "target": "4.3.0"
+    "min": "5.0",
+    "target": "5.0.0"
   },
   "requires": [
     "display",
@@ -113,12 +113,12 @@ Selected fields from the published RISC-V Store 0.3.3 package:
 | `id` | always | **hard-required** | reverse-DNS, immutable; install dir derives from it |
 | `name` | always | **hard-required** | missing → `ASTER_ECORRUPT` |
 | `version` | always | yes | free-form string, shown in `aster app list` |
-| `abi` | always | yes | `{min, target}`; `min` is the install gate |
+| `abi` | always | yes | `min` and `target` must match the device ABI major. `min` must not exceed either the device ABI or `target` |
 | `memory` | always | yes | `{initial, stack}`; `max` only if non-zero, `heap` only if set |
 | `entry` | if set | no | `app.wasm` when present |
 | `requires` / `optional` | if non-empty | yes | required capabilities are checked at launch, optional capabilities are advisory |
 | `supported_boards` | if non-empty | yes | up to 8 case-sensitive board IDs (1–39 ASCII letters, digits, dots, hyphens or underscores). Any matching ID allows launch. Omitted or empty allows any compatible board |
-| `permissions` | if non-empty | yes | `fs` / `kv` / `appmgr` / `sd`（ABI 1.2 起硬执法） |
+| `permissions` | if non-empty | yes | see the [permission table](../runtime-permissions.zh-CN.md) for grants and revocation |
 | `category` | if set | yes | `game` / `tool` / `system`, copied to the on-disk manifest |
 | `orientation` | if set | yes | `portrait` / `landscape`, copied to the on-disk manifest |
 
@@ -144,7 +144,7 @@ The `memory` object carries the application's initial and maximum linear memory,
 
 The device stores program files and resources in two private version slots,
 with separate commit records and stable user-data directories. Existing flat
-installations remain readable. The current layout, commit rules, error handling
+installations remain readable subject to the same ABI and CPU checks. The current layout, commit rules, error handling
 and reboot recovery are documented in [APP installation and recovery](../package-installation.md).
 
 `app.toml` may declare `icon`, `category` and `orientation`. Install extracts the
@@ -154,7 +154,7 @@ and `/cache` paths, without embedding physical version-slot paths.
 
 `aster app install <path.ast>` verifies: magic, header consistency
 (offsets + lengths inside file), manifest JSON required keys, ABI compat
-(equal ABI major and device minor at least the declared minimum minor), wasm magic
+(both declared majors match the device, and the minimum version fits the device and target), wasm magic
 `\0asm`, and the **signature** (see below). `pack_ast.py` and the firmware
 parser share this layout.
 

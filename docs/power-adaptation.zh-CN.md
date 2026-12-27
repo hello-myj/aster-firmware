@@ -85,7 +85,7 @@ https://github.com/lewisxhe/XPowersLib/blob/master/src/XPowersAXP2101.hpp
 
 ## 电源生命周期实现
 
-内部电源适配接口版本为 3，保留恢复结果反馈，增加可选 USB 存储会话；APP ABI 仍为 4.5。
+内部电源适配接口版本为 3，保留恢复结果反馈并支持可选 USB 存储会话。下文的早期验收使用当时的 ABI 4.5。当前应用使用 [ABI 5.0.0](service-abi.zh-CN.md)。
 `aster_power_schedule()` 是线程安全的单请求邮箱；APP/UI owner 通过 `aster_power_poll()` 在 VM 完整清理后执行。请求期间禁止新 APP 启动和应用交接。
 公共 `aster_power_session` 负责关闭任务入口、停止音频、等待在途任务、关闭网络、卸载 SD，以及浅休眠醒来或失败后的恢复。
 安装、串口传输、首次开机工作线程、Wi-Fi 操作及原生音频会话持有活动租约，新任务在收尾期间返回忙。已有关键事务可以完成；等待超时会取消电源操作，恢复任务入口，不卸载仍在使用的存储。
