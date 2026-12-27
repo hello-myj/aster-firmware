@@ -94,7 +94,8 @@ int main(void) {
 }
 """)
 
-    def test_per_size_cache_lru_and_lifetime(self):
+    @staticmethod
+    def _cache_source():
         s = (ROOT / 'systems/zephyr/ui/font_sd.c').read_text()
         constants = '\n'.join(
             re.findall(r'^#define (?:SPARSE_(?:BYTES|N)|SCRATCH_BYTES)\s+.+$', s, re.M)
@@ -105,7 +106,7 @@ int main(void) {
         lifetime = s[
             s.index('void aster_font_sd_cache_drop') : s.index('bool aster_font_sd_cache_status')
         ]
-        run_c(
+        return (
             r'''
 #include <assert.h>
 #include <stdint.h>
@@ -119,12 +120,10 @@ int main(void) {
 #define aster_service_logf(...) ((void)0)
 #define ASTER_OS_READ 1
 #define CPF_REC 16
-#define SPARSE_BYTES (48u*1024u)
-#define SPARSE_N 192u
-#define SCRATCH_BYTES ASTER_FONT_MAX_SCRATCH
 typedef struct {int unused;} lv_draw_buf_t;
 typedef struct {int unused;} lv_font_t;
 '''
+            + constants + '\n'
             + structs
             + r'''
 static slot_t s_slots[2];
@@ -133,11 +132,16 @@ enum {ST_EMPTY,ST_SPARSE,ST_DEAD};
 static bool s_probe_first,s_repaint;
 static unsigned s_generation,reload_polls;
 static int aster_font_sd_poll(void){reload_polls++;return 0;}
-static unsigned s_full_refs,disk_reads,live_allocs,fail_next,io_opens,io_closes,fail_io;
+static unsigned s_full_refs,disk_reads,live_allocs,fail_mask,io_opens,io_closes,fail_io;
+static bool wide_glyphs;
 static struct {unsigned reads,read_bytes,evictions,misses,miss_filled,hits,load_us,max_load_us,open_us,record_us,bitmap_us,close_us,load_failures;} s_st;
 static uint32_t aster_os_cycle_us(void){static uint32_t clock;return ++clock;}
 static uint32_t aster_os_elapsed_us(uint32_t t){return t;}
-static void *aster_os_alloc_external(unsigned n) {if(fail_next && --fail_next==0) return NULL;void *p=malloc(n);if(p) live_allocs++;return p;}
+static void *aster_os_alloc_external(unsigned n) {
+ unsigned fail=fail_mask & 1u;fail_mask>>=1;
+ if(fail) return NULL;
+ void *p=malloc(n);if(p) live_allocs++;return p;
+}
 static void aster_os_free_external(void *p) {if(p) {live_allocs--;free(p);}}
 typedef struct {int px;} aster_os_file_t;
 static void aster_os_file_init(aster_os_file_t *f) {memset(f,0,sizeof(*f));}
@@ -146,20 +150,25 @@ static int aster_os_file_close(aster_os_file_t *f) {(void)f;io_closes++;if(fail_
 static bool read_at(aster_os_file_t *f,unsigned off,void *buf,unsigned len) {
  disk_reads++;if(fail_io==2){fail_io=0;return false;}
  if(len==16) {unsigned index=(off-32)/CPF_REC;memcpy(buf,&index,4);}
- else {assert(len==64 && off>=100000);memset(buf,((off-100000)/64+f->px)&255,len);}
+ else {assert((len==64 || len==98) && off>=100000);memset(buf,((off-100000)/128+f->px)&255,len);}
  return true;
 }
 static void rd_rec(cp_rec_t *r,const uint8_t raw[16]) {
- uint32_t index;memcpy(&index,raw,4);memset(r,0,sizeof(*r));r->w=8;r->h=16;r->doff=index*64;r->dlen=64;
+ uint32_t index;memcpy(&index,raw,4);memset(r,0,sizeof(*r));
+ bool wide=wide_glyphs && index>=64;
+ r->w=wide?14:8;r->h=wide?14:16;r->doff=index*128;r->dlen=r->w*r->h/2;
 }
 '''
             + code
             + lifetime
-            + r'''
+        )
+
+    def test_per_size_cache_lru_and_lifetime(self):
+        run_c(self._cache_source() + r'''
 int main(void) {
  for(int i=0;i<2;i++) {s_slots[i].px=i?16:20;snprintf(s_slots[i].path,64,"%u",s_slots[i].px);s_slots[i].rec_foff=32;s_slots[i].bm_foff=100000;s_slots[i].fsize=1000000;}
  assert(!s_slots[0].cache && !live_allocs);
- for(unsigned fail=1;fail<=3;fail++) {fail_next=fail;assert(!sparse_fetch(s_slots,0x4e00,0) && !live_allocs && !s_slots[0].cache);}
+ for(unsigned fail=0;fail<3;fail++) {fail_mask=1u<<fail;assert(!sparse_fetch(s_slots,0x4e00,0) && !live_allocs && !s_slots[0].cache);}
  for(int pass=0;pass<3;pass++) {
   unsigned before=disk_reads;
   for(int i=0;i<100;i++) {
@@ -228,6 +237,81 @@ int main(void) {
 }
 '''
         )
+
+    def test_desktop_caption_cache(self):
+        # 26 distinct app captions, 4 system cards and shared UI characters.
+        # Interleave codepoints to exercise insertion and LRU removal at both ends.
+        for platform, flags, expanded in [
+            ('P4', ['ASTER_SYSTEM_ESP_IDF', 'CONFIG_IDF_TARGET_ESP32P4'], 1),
+            ('other IDF', ['ASTER_SYSTEM_ESP_IDF'], 0),
+            ('non-IDF', [], 0),
+        ]:
+            with self.subTest(platform=platform):
+                config = ''.join(f'#define {flag} 1\n' for flag in flags)
+                run_c(config + f'#define EXPANDED {expanded}\n' + self._cache_source() + r'''
+static void expect_budget(slot_t *face, unsigned count, unsigned bytes) {
+    assert(cache_acquire(face));
+    assert(face->cache->limit == count && face->cache->capacity == bytes);
+    assert(face->cache_bytes == sizeof(struct sparse_cache) + count * sizeof(struct sparse_ent)
+                                + bytes + SCRATCH_BYTES);
+}
+static void glyph(unsigned index) {
+    unsigned cp = index < 64 ? 32 + index : 0x4e00 + (index * 137) % 1009;
+    const struct sparse_ent *e = sparse_fetch(s_slots, cp, index);
+    assert(e && e->cp == cp && s_slots->cache->mem[e->off] == ((index + 14) & 255));
+}
+int main(void) {
+    slot_t *face = s_slots;
+    face->px = 14;
+    strcpy(face->path, "14");
+    face->rec_foff = 32;
+    face->bm_foff = 100000;
+    face->fsize = 1000000;
+    s_slots[1].px = 20;
+    expect_budget(s_slots + 1, 192, 19200);
+    expect_budget(face, EXPANDED ? 512 : 192, EXPANDED ? 49152 : 9408);
+    wide_glyphs = true;
+    for (int pass = 0; pass < 3; ++pass) {
+        unsigned before = disk_reads;
+        for (unsigned i = 0; i < 64; ++i) glyph(i);
+        for (unsigned card = 0; card < 26 + 4; ++card)
+            for (unsigned i = 0; i < 14; ++i) glyph(64 + card * 14 + i);
+        if (pass) assert((before == disk_reads) == EXPANDED);
+    }
+    assert((s_st.evictions == 0) == EXPANDED);
+    if (EXPANDED) assert(face->cache_glyphs == 484 && face->cache_used == 45256);
+    for (unsigned i = 484; i < 1000; ++i) {
+        glyph(23);
+        glyph(i);
+    }
+    unsigned before = disk_reads;
+    glyph(23);
+    assert(s_st.evictions && disk_reads == before);
+    aster_font_sd_session_begin();
+    assert(!live_allocs && !face->cache_bytes);
+    expect_budget(face, 192, 9408);
+    aster_font_sd_session_end();
+    assert(!live_allocs && !face->cache_bytes);
+    if (!EXPANDED) return 0;
+
+    /* Each allocation failure must free partial state before falling back. */
+    for (unsigned primary = 0; primary < 3; ++primary) {
+        fail_mask = 1u << primary;
+        expect_budget(face, 192, 9408);
+        assert(live_allocs == 3);
+        aster_font_sd_cache_drop();
+        for (unsigned fallback = 0; fallback < 3; ++fallback) {
+            fail_mask = (1u << primary) | (1u << (primary + 1 + fallback));
+            assert(!cache_acquire(face));
+            assert(!face->cache && !face->cache_bytes && !live_allocs);
+        }
+    }
+    expect_budget(face, 512, 49152);
+    aster_font_sd_cache_drop();
+    assert(!live_allocs && io_opens == io_closes);
+    return 0;
+}
+''')
 
     def test_accelerated_font_bake_matches_scalar_edge_sampling(self):
         import importlib.util, random

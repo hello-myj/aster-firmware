@@ -26,6 +26,7 @@
 #include "ui_font.h"
 #include "flux_font.h"
 #include "flux_draw.h"
+#include "flux_art.h"
 #include "font_sd.h"
 #include "ui_splash.h"
 #include "wifi_settings.h"
@@ -58,6 +59,7 @@
 #define CONFIG_ASTER_FLUX_ART_CACHE 0
 #endif
 static uint32_t art_bakes, art_hits;
+static bool font_refresh_pending;
 
 enum { HOME, FILTERS, MIXER, FILES, CLOCK, SYSTEM };
 
@@ -113,6 +115,7 @@ typedef struct {
     char description[ASTER_SERVICE_DESCRIPTION_MAX];
     uint32_t color;
     uint8_t group, builtin, icon;
+    bool has_icon;
 } entry_t;
 
 typedef struct {
@@ -123,6 +126,8 @@ typedef struct {
 
 static const known_t known[] = {
     {"aster.player", "MUSIC", 0xb6a4ff, 1},    {"aster.reader", "READING", 0x8debc1, 1},
+    {"aster.hifi", "MUSIC", 0xb6a4ff, 1},      {"aster.video", "VIDEO", 0x8fbfff, 1},
+    {"aster.camera", "CAMERA", 0xf3a8ef, 1},   {"aster.recorder", "RECORDER", 0xff9e6d, 1},
     {"aster.gallery", "GALLERY", 0xf3a8ef, 1}, {"aster.starcatch", "PLAY", 0xffce8e, 2},
     {"aster.game.2048", "PLAY", 0xff9e6d, 2},  {"aster.snake", "PLAY", 0xc6e986, 2},
     {"aster.imucube", "SENSOR", 0x76dbde, 3},  {"aster.chess", "PLAY", 0xffb3b7, 2},
@@ -455,6 +460,7 @@ static void read_entries(void)
         e->color = known[k].color;
         e->group = known[k].group;
         e->icon = ICON_BOX;
+        e->has_icon = r->has_icon;
     }
     for (int i = 0; i < aster_service_app_count() && entry_n < MAX_ENTRIES - 4; i++) {
         aster_service_app_t rec;
@@ -477,12 +483,13 @@ static void read_entries(void)
                  r->description);
         e->color = 0xd8c0ff;
         e->icon = ICON_BOX;
+        e->has_icon = r->has_icon;
     }
     const entry_t builtin[] = {
         {.id = "files",
-         .name = "文件",
+         .name = "SD 卡概览",
          .code = "STORAGE",
-         .description = "每一份收藏，都有它的位置。",
+         .description = "查看 SD 卡挂载状态和根目录。",
          .color = 0x8fbfff,
          .group = 3,
          .builtin = FILES,
@@ -567,52 +574,98 @@ static void ribbon_art_drop(lv_draw_buf_t *art)
     aster_os_free_external(art->unaligned_data);
     lv_free(art);
 }
-#if CONFIG_ASTER_FLUX_ART_CACHE > 0
-/* Only detached textures are cached. The five visible ribbons retain sole
- * ownership of their images; changing page/catalog/fonts clears old bakes. */
-static struct {
-    int entry;
-    lv_draw_buf_t *art;
-} art_cache[CONFIG_ASTER_FLUX_ART_CACHE];
+static lv_draw_buf_t *ribbon_alloc(void)
+{
+    uint32_t stride = lv_draw_buf_width_to_stride(FLUX_ART_WIDTH, LV_COLOR_FORMAT_RGB565);
+    size_t bytes = (size_t)stride * FLUX_ART_HEIGHT;
+    void *px = aster_os_alloc_external(bytes);
+    lv_draw_buf_t *db = px ? lv_malloc_zeroed(sizeof(*db)) : NULL;
+    if (!db || lv_draw_buf_init(db, FLUX_ART_WIDTH, FLUX_ART_HEIGHT, LV_COLOR_FORMAT_RGB565,
+                                stride, px, (uint32_t)bytes) != LV_RESULT_OK) {
+        aster_os_free_external(px);
+        if (db)
+            lv_free(db);
+        return NULL;
+    }
+    return db;
+}
 
-static unsigned art_cursor;
+static uint32_t art_bytes;
+#if CONFIG_ASTER_FLUX_ART_CACHE > 0
+/* Keep the original byte budget even when the catalog is much longer than
+ * the visible window. A saved copy has no LVGL object or SD file reference. */
+#define ART_BUDGET (CONFIG_ASTER_FLUX_ART_CACHE * FLUX_ART_PIXELS * sizeof(uint16_t))
+struct saved_art {
+    uint32_t stamp;
+    uint16_t background, words;
+    uint16_t spans[];
+};
+static struct saved_art *art_cache[MAX_ENTRIES];
+static uint32_t art_clock;
+
+static void ribbon_cache_drop(unsigned i)
+{
+    struct saved_art *item = art_cache[i];
+    if (item) {
+        art_bytes -= sizeof(*item) + item->words * sizeof(uint16_t);
+        aster_os_free_external(item);
+        art_cache[i] = NULL;
+    }
+}
 
 static void ribbon_cache_clear(void)
 {
-    for (unsigned i = 0; i < ARRAY_SIZE(art_cache); i++) {
-        ribbon_art_drop(art_cache[i].art);
-        art_cache[i].art = NULL;
-    }
-    art_cursor = 0;
+    for (unsigned i = 0; i < ARRAY_SIZE(art_cache); i++)
+        ribbon_cache_drop(i);
+    art_clock = 0;
 }
 
 static void ribbon_cache_store(int slot)
 {
-    if (!ribbons[slot].art)
+    int entry = ribbons[slot].entry;
+    lv_draw_buf_t *art = ribbons[slot].art;
+    if (!art || entry < 0 || entry >= entry_n || ribbons[slot].dirty_art || art_cache[entry] ||
+        art->header.stride != FLUX_ART_WIDTH * sizeof(uint16_t))
         return;
-    unsigned chosen = art_cursor++ % ARRAY_SIZE(art_cache);
-    for (unsigned i = 0; i < ARRAY_SIZE(art_cache); i++)
-        if (!art_cache[i].art) {
-            chosen = i;
-            break;
-        }
-    ribbon_art_drop(art_cache[chosen].art);
-    art_cache[chosen].entry = ribbons[slot].entry;
-    art_cache[chosen].art = ribbons[slot].art;
-    aster_flux_draw_forget(ribbons[slot].art->data);
-    ribbons[slot].art = NULL;
+    const uint16_t *pixels = (const uint16_t *)art->data;
+    size_t words = flux_art_pack(pixels, NULL);
+    /* A fully textured image can be cheaper to redraw than to pack. */
+    size_t bytes = sizeof(struct saved_art) + words * sizeof(uint16_t);
+    if (bytes >= art->data_size || words > UINT16_MAX)
+        return;
+    while (art_bytes + bytes > ART_BUDGET) {
+        int oldest = -1;
+        for (unsigned i = 0; i < ARRAY_SIZE(art_cache); i++)
+            if (art_cache[i] && (oldest < 0 || art_clock - art_cache[i]->stamp >
+                                               art_clock - art_cache[oldest]->stamp))
+                oldest = (int)i;
+        if (oldest < 0)
+            return;
+        ribbon_cache_drop((unsigned)oldest);
+    }
+    struct saved_art *item = aster_os_alloc_external(bytes);
+    if (!item)
+        return;
+    item->background = pixels[0];
+    item->words = (uint16_t)words;
+    item->stamp = ++art_clock;
+    flux_art_pack(pixels, item->spans);
+    art_cache[entry] = item;
+    art_bytes += bytes;
 }
 
-static lv_draw_buf_t *ribbon_cache_take(int entry)
+static lv_draw_buf_t *ribbon_cache_restore(int entry)
 {
-    for (unsigned i = 0; i < ARRAY_SIZE(art_cache); i++)
-        if (art_cache[i].art && art_cache[i].entry == entry) {
-            lv_draw_buf_t *art = art_cache[i].art;
-            art_cache[i].art = NULL;
-            art_hits++;
-            return art;
-        }
-    return NULL;
+    struct saved_art *item = art_cache[entry];
+    if (!item)
+        return NULL;
+    lv_draw_buf_t *art = ribbon_alloc();
+    if (!art)
+        return NULL;
+    flux_art_unpack((uint16_t *)art->data, item->background, item->spans, item->words);
+    item->stamp = ++art_clock;
+    art_hits++;
+    return art;
 }
 #else
 static void ribbon_cache_clear(void)
@@ -624,12 +677,13 @@ static void ribbon_cache_store(int slot)
     (void)slot;
 }
 
-static lv_draw_buf_t *ribbon_cache_take(int entry)
+static lv_draw_buf_t *ribbon_cache_restore(int entry)
 {
     (void)entry;
     return NULL;
 }
 #endif
+
 void aster_launcher_slider_stats(aster_launcher_slider_stats_t *out)
 {
     if (out)
@@ -640,39 +694,22 @@ void aster_launcher_art_stats(uint32_t *bakes, uint32_t *hits, uint32_t *cached_
 {
     *bakes = art_bakes;
     *hits = art_hits;
-    *cached_bytes = 0;
-#if CONFIG_ASTER_FLUX_ART_CACHE > 0
-    for (unsigned i = 0; i < ARRAY_SIZE(art_cache); i++)
-        if (art_cache[i].art)
-            *cached_bytes += art_cache[i].art->data_size;
-#endif
+    *cached_bytes = art_bytes;
 }
 
 static lv_draw_buf_t *ribbon_bake(lv_obj_t *obj)
 {
-    int32_t w, h;
-    uint32_t stride;
-    size_t bytes;
-    void *px;
-    lv_draw_buf_t *db;
-
     lv_obj_update_layout(obj);
-    w = lv_obj_get_width(obj);
-    h = lv_obj_get_height(obj);
-    if (w <= 0 || h <= 0)
+    if (lv_obj_get_width(obj) != FLUX_ART_WIDTH || lv_obj_get_height(obj) != FLUX_ART_HEIGHT)
         return NULL;
-    stride = lv_draw_buf_width_to_stride((uint32_t)w, LV_COLOR_FORMAT_RGB565);
-    bytes = (size_t)stride * (size_t)h;
-    px = aster_os_alloc_external(bytes);
-    db = lv_malloc_zeroed(sizeof(*db));
-    if (!px || !db ||
-        lv_draw_buf_init(db, (uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_RGB565, stride, px,
-                         (uint32_t)bytes) != LV_RESULT_OK ||
-        lv_snapshot_take_to_draw_buf(obj, LV_COLOR_FORMAT_RGB565, db) != LV_RESULT_OK) {
-        aster_service_logf(2, "ribbon bake failed (%dx%d)", (int)w, (int)h);
-        aster_os_free_external(px);
-        if (db)
-            lv_free(db);
+    lv_draw_buf_t *db = ribbon_alloc();
+    if (!db && art_bytes) {
+        ribbon_cache_clear();
+        db = ribbon_alloc();
+    }
+    if (!db || lv_snapshot_take_to_draw_buf(obj, LV_COLOR_FORMAT_RGB565, db) != LV_RESULT_OK) {
+        aster_service_logf(2, "ribbon bake failed");
+        ribbon_art_drop(db);
         return NULL;
     }
     art_bakes++;
@@ -749,11 +786,9 @@ static bool load_icon(int i, const char *id)
 static void bind_ribbon(int slot, int idx)
 {
     bool same = ribbons[slot].entry == idx;
-    if (same && !ribbons[slot].dirty_art)
+    if (same && ribbons[slot].art &&
+        (!ribbons[slot].dirty_art || drag.down || animating || launching))
         return;
-    /* Take before retiring: a full cache must not evict the very texture
-  * needed next when the five-card window wraps around the catalog. */
-    lv_draw_buf_t *cached = same ? NULL : ribbon_cache_take(idx);
     lv_image_set_src(ribbons[slot].obj, NULL);
     if (same) {
         if (ribbons[slot].art)
@@ -765,7 +800,7 @@ static void bind_ribbon(int slot, int idx)
     }
     ribbons[slot].entry = idx;
     ribbons[slot].dirty_art = false;
-    if (!same && (ribbons[slot].art = cached)) {
+    if (!same && (ribbons[slot].art = ribbon_cache_restore(idx))) {
         aster_flux_draw_prepare(ribbons[slot].art->data, ribbons[slot].art->header.stride);
         lv_image_set_src(ribbons[slot].obj, ribbons[slot].art);
         return;
@@ -775,7 +810,7 @@ static void bind_ribbon(int slot, int idx)
   * Move/rotate the resulting RGB565 image directly: no nested label
   * layers and no re-rasterizing a 360x140 object tree on every drag. */
     design_px = 1;
-    lv_obj_t *o = box(stage, 0, 0, 360, 140, e->color, 0);
+    lv_obj_t *o = box(stage, 0, 0, FLUX_ART_WIDTH, FLUX_ART_HEIGHT, e->color, 0);
     char meta[64], code[96];
     int number = 0;
     for (int i = 0; i < count; i++)
@@ -783,7 +818,7 @@ static void bind_ribbon(int slot, int idx)
             number = i + 1;
     snprintf(meta, sizeof(meta), "%02d / %s", number, e->code);
     text(o, meta, 43, 12, 240, INK, 16, 128);
-    if (!e->builtin && ((same && ribbons[slot].data) || load_icon(slot, e->id))) {
+    if (e->has_icon && ((same && ribbons[slot].data) || load_icon(slot, e->id))) {
         lv_obj_t *img = lv_image_create(o);
         lv_image_set_src(img, &ribbons[slot].icon);
         /* SDK icons are normally 48px. Keep that native size rather than
@@ -1377,7 +1412,7 @@ static void build_mixer(void)
 static void build_files(void)
 {
     const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
-    lv_obj_t *list = page_list("文件", &m);
+    lv_obj_t *list = page_list("SD 卡概览", &m);
     aster_ui_control_label(list, aster_service_storage_mounted() ? "SD 卡 /SD:" : "SD 卡未挂载",
                             m.content_w, m.body_font, DIM);
     aster_os_dir_t d;
@@ -1461,6 +1496,7 @@ static void build_system(void)
 static void show_page(int next)
 {
     ribbon_cache_clear();
+    font_refresh_pending = false;
     /* Desktop pages share one cache owner; keep hot glyphs until APP entry. */
     if (next != HOME) {
         animating = false;
@@ -2110,12 +2146,12 @@ void aster_launcher_pump_idle(void)
 #endif
     if (!power_idle.screen_off && aster_ui_fonts_poll() && aster_ui_lvgl_screen()) {
         ribbon_cache_clear();
-        /* Rebaking during a flick is the hitch between cards. Glyphs that
-   * arrive mid-gesture wait until the ribbon has settled. */
-        if (stage && page == HOME && !drag.down && !animating && !launching) {
+        /* A retired texture from the old face must never re-enter the cache.
+         * Defer visible cards until the gesture settles. */
+        if (stage && page == HOME) {
             for (int i = 0; i < RIBBONS; i++)
                 ribbons[i].dirty_art = true;
-            redraw();
+            font_refresh_pending = true;
         }
         lv_obj_invalidate(aster_ui_lvgl_screen());
     }
@@ -2331,7 +2367,10 @@ void aster_launcher_pump_idle(void)
             group = view - VIEW_GROUP;
             filter_entries();
         }
-        show_page(view == VIEW_FILTERS ? FILTERS : HOME);
+        /* HOME keeps the current category. Its card numbering is still valid
+         * if the desktop is already visible and no switch is pending. */
+        if (view != VIEW_HOME || page != HOME || !stage || dirty || modal || drag.down || launching)
+            show_page(view == VIEW_FILTERS ? FILTERS : HOME);
     }
     if (animating && now - last_draw >= FLUX_FRAME_MS) {
         int ease = flux_scroll_ease(now - animation_ms, scroll_duration, coasting);
@@ -2374,6 +2413,10 @@ void aster_launcher_pump_idle(void)
             pull = 0;
             open_current();
         }
+    }
+    if (font_refresh_pending && !drag.down && !animating && !launching) {
+        font_refresh_pending = false;
+        draw_pending = true;
     }
     if (draw_pending)
         redraw();

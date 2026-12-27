@@ -39,6 +39,8 @@ static atomic_int perf_request;
 static struct {
     uint64_t since, render_start, last_frame, render_us, flush_us, bytes, pump_us;
     uint32_t frames, flushes, max_render_us, max_pump_us, interval[256];
+    uint32_t steps, step_us;
+    aster_font_sd_stats_t fonts;
 } perf;
 
 static uint64_t bench_warm, bench_end, bench_step;
@@ -47,6 +49,7 @@ static void perf_reset(void)
 {
     aster_idf_graphics_perf_reset();
     memset(&perf, 0, sizeof(perf));
+    aster_font_sd_stats(&perf.fonts);
     perf.since = esp_timer_get_time();
     aster_flux_draw_time_reset();
 #ifndef ASTER_IDF_HOST_TEST
@@ -81,6 +84,14 @@ static void perf_print(void)
     aster_idf_graphics_perf_report();
     printf("UI ART bakes=%lu hits=%lu inactive_bytes=%lu\n", (unsigned long)bakes,
            (unsigned long)hits, (unsigned long)cached);
+    aster_font_sd_stats_t fonts;
+    aster_font_sd_stats(&fonts);
+    printf("UI FONT misses=%lu evictions=%lu load_us=%lu warm_us=%lu steps=%lu step_us=%lu\n",
+           (unsigned long)(fonts.misses - perf.fonts.misses),
+           (unsigned long)(fonts.evictions - perf.fonts.evictions),
+           (unsigned long)(fonts.load_us - perf.fonts.load_us),
+           (unsigned long)(fonts.warm_us - perf.fonts.warm_us),
+           (unsigned long)perf.steps, (unsigned long)perf.step_us);
     aster_launcher_slider_stats_t slider;
     aster_launcher_slider_stats(&slider);
     printf(
@@ -194,7 +205,10 @@ static void perf_tick(void)
         perf_reset();
     }
     if (now >= bench_step) {
+        uint64_t start = esp_timer_get_time();
         aster_launcher_step_page(1);
+        perf.steps++;
+        perf.step_us += (uint32_t)(esp_timer_get_time() - start);
         bench_step = now + 180000;
     }
 }

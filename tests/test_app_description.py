@@ -49,9 +49,9 @@ int main(void) {
 #define ASTER_SERVICE_DESCRIPTION_MAX 128
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
 enum {HOME,FILTERS,MIXER,FILES,CLOCK,SYSTEM,ICON_BOX,ICON_FILES,ICON_SETTINGS,ICON_TERMINAL,ICON_CLOCK};
-typedef struct {char id[64],name[40],category[16],description[128];} aster_service_app_t;
+typedef struct {char id[64],name[40],category[16],description[128];bool has_icon;} aster_service_app_t;
 static aster_service_app_t recs[]={
- {.id="aster.player",.name="Player",.description="APP 自己的介绍"},
+ {.id="aster.player",.name="Player",.description="APP 自己的介绍",.has_icon=true},
  {.id="org.example.dynamic",.name="动态应用",.category="tool",.description="独立安装的介绍"},
  {.id="org.example.old",.name="旧应用"}};
 static int aster_service_app_count(void) {return 3;}
@@ -71,6 +71,7 @@ int main(void) {
  assert(warm_calls==3); /* all app titles use the independent SD face */
  assert(!strcmp(entries[0].name,"Player")); /* package owns even known app names */
  assert(!strcmp(entries[0].description,"APP 自己的介绍"));
+ assert(entries[0].has_icon && !entries[1].has_icon);
  assert(!strcmp(entries[1].description,"独立安装的介绍"));
  assert(!entries[2].description[0]);
  recs[1].description[0]=0; /* borrowed registry storage changed */
@@ -78,6 +79,14 @@ int main(void) {
  assert(!strcmp(entries[1].description,"独立安装的介绍"));
  read_entries(); assert(!entries[1].description[0]);
  assert(!strcmp(entries[0].name,"新播放器")); /* rename needs no firmware rebuild */
+ const char *media[]={"aster.hifi","aster.video","aster.camera","aster.recorder"};
+ for(unsigned i=0;i<ARRAY_SIZE(media);i++) {
+  strcpy(recs[0].id,media[i]);
+  strcpy(recs[1].id,"aster.files");strcpy(recs[1].name,"文件");
+  read_entries();
+  assert(entries[0].group==1 && !strcmp(entries[0].id,media[i]));
+  assert(!strcmp(entries[1].name,"文件") && strcmp(entries[3].name,entries[1].name));
+ }
  return 0;
 }
 ''')

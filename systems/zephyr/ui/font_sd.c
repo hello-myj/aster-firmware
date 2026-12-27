@@ -9,6 +9,9 @@
  * cache teardown. Boot/app prewarm runs before first presentation.
  */
 #include "font_sd.h"
+#if defined(ESP_PLATFORM) && !defined(ASTER_IDF_HOST_TEST)
+#include "sdkconfig.h"
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,8 +50,8 @@ struct sparse_ent {
 struct sparse_cache {
 	uint8_t *mem, *scratch;
 	uint32_t capacity, used, clock;
-	uint16_t n;
-	struct sparse_ent entries[SPARSE_N];
+	uint16_t n, limit;
+	struct sparse_ent entries[];
 };
 
 typedef struct {
@@ -265,31 +268,48 @@ void aster_font_sd_io_end(void)
 		font_io_close();
 }
 
+static void cache_free(struct sparse_cache *c)
+{
+	aster_os_free_external(c->mem);
+	aster_os_free_external(c->scratch);
+	aster_os_free_external(c);
+}
+
+static bool cache_alloc(slot_t *s, uint16_t limit, uint32_t capacity)
+{
+	size_t bytes = sizeof(struct sparse_cache) + limit * sizeof(struct sparse_ent);
+	struct sparse_cache *c = aster_os_alloc_external(bytes);
+	if (!c)
+		return false;
+	*c = (struct sparse_cache){.limit = limit, .capacity = capacity};
+	c->mem = aster_os_alloc_external(capacity);
+	if (c->mem)
+		c->scratch = aster_os_alloc_external(SCRATCH_BYTES);
+	if (!c->mem || !c->scratch) {
+		cache_free(c);
+		return false;
+	}
+	s->cache = c;
+	s->cache_bytes = bytes + capacity + SCRATCH_BYTES;
+	aster_service_logf(3, "cpfont cache: %upx allocated %u B", s->px,
+	                   (unsigned)s->cache_bytes);
+	return true;
+}
+
 static bool cache_acquire(slot_t *s)
 {
 	if (s->cache)
 		return true;
-	struct sparse_cache *c = aster_os_alloc_external(sizeof(*c));
-	if (!c)
-		return false;
-	memset(c, 0, sizeof(*c));
-	c->capacity = CLAMP((uint32_t)s->px * s->px * 48u, 8192u, SPARSE_BYTES);
-	c->mem = aster_os_alloc_external(c->capacity);
-	c->scratch = aster_os_alloc_external(SCRATCH_BYTES);
-	if (!c->mem || !c->scratch) {
-		aster_os_free_external(c->mem);
-		aster_os_free_external(c->scratch);
-		aster_os_free_external(c);
-		return false;
-	}
-	s->cache = c;
-	s->cache_bytes = sizeof(*c) + c->capacity + SCRATCH_BYTES;
-	aster_service_logf(3, "cpfont cache: %upx allocated %u B", s->px,
-	                   (unsigned)(sizeof(*c) + c->capacity + SCRATCH_BYTES));
-	return true;
+#if defined(ASTER_SYSTEM_ESP_IDF) && defined(CONFIG_IDF_TARGET_ESP32P4)
+	/* Launcher captions and pull labels share the 14 px face. Keep a full
+	 * rotation hot, but fall back to the normal budget under pressure. */
+	if (!s_full_refs && s->px == 14 && cache_alloc(s, 512, SPARSE_BYTES))
+		return true;
+#endif
+	return cache_alloc(s, SPARSE_N, CLAMP((uint32_t)s->px * s->px * 48u, 8192u, SPARSE_BYTES));
 }
 
-static void cache_evict(struct sparse_cache *c)
+static uint16_t cache_evict(struct sparse_cache *c)
 {
 	uint16_t oldest = 0;
 	for (uint16_t i = 1; i < c->n; i++)
@@ -300,9 +320,12 @@ static void cache_evict(struct sparse_cache *c)
 	for (uint16_t i = 0; i < c->n; i++)
 		if (c->entries[i].off >= off + len)
 			c->entries[i].off -= len;
-	c->entries[oldest] = c->entries[--c->n];
+	c->n--;
+	memmove(c->entries + oldest, c->entries + oldest + 1,
+	        (c->n - oldest) * sizeof(*c->entries));
 	c->used -= len;
 	s_st.evictions++;
+	return oldest;
 }
 
 static const struct sparse_ent *sparse_fetch(slot_t *s, uint32_t cp, int32_t gi)
@@ -313,12 +336,21 @@ static const struct sparse_ent *sparse_fetch(slot_t *s, uint32_t cp, int32_t gi)
 	if (gi < 0 || !cache_acquire(s))
 		return NULL;
 	struct sparse_cache *c = s->cache;
-	for (uint16_t i = 0; i < c->n; i++)
-		if (c->entries[i].cp == cp) {
-			c->entries[i].touched = ++c->clock;
+	/* Sort only the descriptors. Packed bitmaps keep their append order. */
+	uint16_t pos = 0, end = c->n;
+	while (pos < end) {
+		uint16_t mid = pos + (end - pos) / 2;
+		struct sparse_ent *e = &c->entries[mid];
+		if (e->cp == cp) {
+			e->touched = ++c->clock;
 			s_st.hits++;
-			return &c->entries[i];
+			return e;
 		}
+		if (e->cp < cp)
+			pos = mid + 1;
+		else
+			end = mid;
+	}
 	s_st.misses++;
 	uint32_t started = aster_os_cycle_us();
 	if (s_io_depth) {
@@ -357,8 +389,10 @@ static const struct sparse_ent *sparse_fetch(slot_t *s, uint32_t cp, int32_t gi)
 		s_st.load_failures++;
 		return NULL;
 	}
-	while (c->n && (c->n >= SPARSE_N || c->used + rec.dlen > c->capacity))
-		cache_evict(c);
+	while (c->n && (c->n >= c->limit || c->used + rec.dlen > c->capacity)) {
+		if (cache_evict(c) < pos)
+			pos--;
+	}
 	if (rec.dlen && !read_at(f, s->bm_foff + rec.doff, c->mem + c->used, rec.dlen)) {
 		if (s_io_depth)
 			font_io_close();
@@ -375,7 +409,9 @@ static const struct sparse_ent *sparse_fetch(slot_t *s, uint32_t cp, int32_t gi)
 	s_st.record_us += aster_os_elapsed_us((uint32_t)(recorded - opened));
 	s_st.bitmap_us += aster_os_elapsed_us((uint32_t)(bitmap_read - recorded));
 	s_st.close_us += aster_os_elapsed_us((uint32_t)(closed - bitmap_read));
-	struct sparse_ent *e = &c->entries[c->n++];
+	struct sparse_ent *e = &c->entries[pos];
+	memmove(e + 1, e, (c->n - pos) * sizeof(*e));
+	c->n++;
 	e->px = s->px;
 	e->cp = cp;
 	e->rec = rec;
@@ -716,10 +752,8 @@ void aster_font_sd_cache_drop(void)
 		struct sparse_cache *c = s_slots[i].cache;
 		if (!c)
 			continue;
-		freed += sizeof(*c) + c->capacity + SCRATCH_BYTES;
-		aster_os_free_external(c->mem);
-		aster_os_free_external(c->scratch);
-		aster_os_free_external(c);
+		freed += s_slots[i].cache_bytes;
+		cache_free(c);
 		s_slots[i].cache = NULL;
 		s_slots[i].cache_bytes = 0;
 		s_slots[i].cache_used = 0;
