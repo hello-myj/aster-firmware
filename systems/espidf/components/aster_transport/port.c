@@ -17,7 +17,9 @@ ssize_t aster_idf_recvfrom(int fd, void *data, size_t size, int flags, struct so
                              .msg_iovlen = 1,
                              .msg_name = address,
                              .msg_namelen = length ? *length : 0};
-    ssize_t n = recvmsg(fd, &message, flags);
+    /* lwIP reports truncation in msg_flags, but rejects MSG_TRUNC as
+     * input with EOPNOTSUPP even when the receive queue is empty. */
+    ssize_t n = recvmsg(fd, &message, flags & ~MSG_TRUNC);
     if (n >= 0 && length)
         *length = message.msg_namelen;
     if (n >= 0 && (flags & MSG_TRUNC) && (message.msg_flags & MSG_TRUNC) && (size_t)n <= size)

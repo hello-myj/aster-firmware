@@ -28,7 +28,17 @@ aster net close <句柄>
 
 TCP 是字节流。`recv` 容量必须大于 0；读到 0 表示对端关闭，之后不能再发送。UDP 数据报最大 1200 字节，容量不够时返回所需长度并保留原包。
 
-主机检查：
+## ESP-IDF 设备的 UDP 接收
+
+在 P4C5 的 5.0.0 和 5.0.1 发行镜像中，UDP 打开后首次收包可能立即返回 `ASTER_EIO`。这会影响直接在设备上建房的应用。当前源码在 [ESP-IDF 适配器](../systems/espidf/components/aster_transport/port.c) 中只向 lwIP 传入允许的接收标志，从 `msg_flags` 读取截断结果。空队列继续等待，超过 1200 字节的数据报整包丢弃。Zephyr 的接收路径保持原样。
+
+P4C5 的修复构建 `5.0.1-udp` 已与运行原系统的立创 S3 完成游戏直连建房和入房验证。此改动无需调整应用 ABI。可用以下命令在主机复测空队列、边界长度、截断和空报文。
+
+```sh
+python -m unittest discover -s tests -p test_idf_udp_receive.py
+```
+
+## 主机检查
 
 ```bash
 python -m unittest discover -s tests -p test_net_service.py
