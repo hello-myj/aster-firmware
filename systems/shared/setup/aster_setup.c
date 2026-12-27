@@ -258,7 +258,8 @@ static bool resources_complete(void)
     aster_app_rec_t *rec = aster_psram_alloc(sizeof(*rec));
     if (!rec)
         return false;
-    bool ok = aster_app_mgr_find_snapshot("aster.store", rec) && rec->has_aot && !rec->aot_skip;
+    bool ok = aster_app_mgr_find_snapshot("aster.store", rec) && rec->abi_compatible &&
+              rec->has_aot && !rec->aot_skip;
     aster_psram_free(rec);
     return ok;
 }
@@ -1043,8 +1044,16 @@ bool aster_setup_poll(aster_setup_snapshot *out)
             n >= sizeof(snapshot.server)) {
             strcpy(snapshot.server, ASTER_SETUP_DEFAULT_SOURCE);
             configured_source = false;
-        } else
+        } else {
+            /* Only the previous factory channel moves. Preserve custom endpoints
+             * and keep the old value on disk until setup commits successfully. */
+            static const char previous[] =
+                "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source.json";
+            if ((n == sizeof(previous) - 1 || (n == sizeof(previous) && !snapshot.server[n - 1])) &&
+                !strcmp(snapshot.server, previous))
+                strcpy(snapshot.server, ASTER_SETUP_DEFAULT_SOURCE);
             configured_source = aster_setup_server_url(snapshot.server);
+        }
         stack = aster_dram_alloc(K_KERNEL_STACK_LEN(STACK));
         if (!stack) {
             snapshot.state.required = true;

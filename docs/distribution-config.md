@@ -1,6 +1,8 @@
 # 下载源与 TLS 证书配置
 
-鱼鹰光电 P4C5、FAKE POD NANO PRO（ESP-IDF）及立创实战派（Zephyr）从同一份[分发配置](../config/distribution.json)生成默认源和信任根。默认地址指向华为云 OBS 的 `aster-source.json`。设备先读此入口，再按板型和架构读取同一快照内的文件。
+鱼鹰光电 P4C5、FAKE POD NANO PRO（ESP-IDF）及立创实战派（Zephyr）从同一份[分发配置](../config/distribution.json)生成默认源和信任根。ABI 5 默认地址指向华为云 OBS 的 `aster-source-v5.json`。设备先读此入口，再按板型和架构读取同一快照内的文件。
+
+旧系统继续使用原有入口。初始化或修复时，设备只把完整匹配旧官方地址的保存值迁移到当前默认地址，保留自定义源。安装商城需要通过 ABI 和原生代码检查。
 
 ## 固件默认值
 

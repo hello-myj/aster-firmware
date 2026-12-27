@@ -1,4 +1,4 @@
 {
-  "source_url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source.json",
+  "source_url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json",
   "ca_bundle": "certificates/roots.pem"
 }

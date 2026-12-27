@@ -9,6 +9,42 @@ def section(text, start, end):
 
 
 class SetupWithoutStore(unittest.TestCase):
+    def test_factory_source_migrates_without_rewriting_custom_settings(self):
+        src = (ROOT / 'systems/shared/setup/aster_setup.c').read_text()
+        choose = section(src, '        if (aster_kv_get("aster.setup", "server", snapshot.server,',
+                         '        stack = aster_dram_alloc')
+        run_c(r'''
+#include <stdbool.h>
+#include <assert.h>
+#include <string.h>
+#define ASTER_SETUP_DEFAULT_SOURCE "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json"
+static const char prior[] = "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source.json";
+static struct {char server[192];} snapshot;
+static bool configured_source;
+static const char *value;
+static size_t bytes;
+static int aster_kv_get(const char *owner,const char *key,char *out,size_t max,size_t *n){
+    assert(!strcmp(owner,"aster.setup") && !strcmp(key,"server"));
+    if(!value || bytes>max)return -1;
+    memcpy(out,value,bytes);*n=bytes;return 0;
+}
+static bool aster_setup_server_url(const char *url){return !strncmp(url,"https://",8);}
+static void load(const char *stored, size_t size) {
+    value=stored;bytes=size;memset(&snapshot,0,sizeof(snapshot));size_t n=0;
+''' + choose + r'''
+}
+int main(void) {
+    load(NULL,0);assert(!configured_source && !strcmp(snapshot.server,ASTER_SETUP_DEFAULT_SOURCE));
+    for(size_t n=sizeof(prior)-1;n<=sizeof(prior);++n){
+        load(prior,n);assert(configured_source && !strcmp(snapshot.server,ASTER_SETUP_DEFAULT_SOURCE));
+    }
+    const char custom[]="https://my.example/aster-source.json";
+    load(custom,sizeof(custom));assert(configured_source && !strcmp(snapshot.server,custom));
+    const char other[]="https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source.json.custom";
+    load(other,sizeof(other)-1);assert(configured_source && !strcmp(snapshot.server,other));
+}
+''')
+
     def test_boot_and_repair(self):
         src = (ROOT / 'systems/shared/setup/aster_setup.c').read_text()
         sizes = section(src, 'static const uint8_t sizes[]', '\n')
@@ -86,8 +122,8 @@ static int aster_fs_read_safe(struct fs_file_t *f, uint8_t *buf, size_t n) {
     buf[8] = broken == 4 ? 5 : 4;
     return broken == 5 ? 15 : 16;
 }
-typedef struct { bool has_aot, aot_skip; } aster_app_rec_t;
-static aster_app_rec_t store = {true, false};
+typedef struct { bool has_aot, aot_skip, abi_compatible; } aster_app_rec_t;
+static aster_app_rec_t store = {true, false, true};
 static void *aster_psram_alloc(size_t size) { return allocation_fails ? NULL : malloc(size); }
 static void aster_psram_free(void *p) { free(p); }
 static bool aster_app_mgr_find_snapshot(const char *id, aster_app_rec_t *rec) {
@@ -165,6 +201,10 @@ int main(void) {
     store.has_aot = store.aot_skip = true;
     assert(finish_install() == -ENOEXEC);
     store.aot_skip = false;
+    store.abi_compatible = false;
+    assert(healthy() == OPTIONAL);
+    assert(offline_commit() == -ENOEXEC && finish_install() == -ENOEXEC);
+    store.abi_compatible = true;
     allocation_fails = true;
     assert(finish_install() == -ENOEXEC);
     allocation_fails = false;
