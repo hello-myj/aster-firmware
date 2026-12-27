@@ -29,6 +29,15 @@ static inline int flux_nearest(int v)
     return (v + (v < 0 ? -500 : 500)) / 1000;
 }
 
+static inline int64_t flux_phase_speed(int phase, int previous, uint64_t elapsed)
+{
+    if (!elapsed || elapsed > INT64_MAX)
+        return 0;
+    /* Phase is in thousandths of a card and elapsed is in milliseconds.
+     * Keep the divisor signed during a reverse swipe. */
+    return ((int64_t)phase - previous) * FLUX_RIBBON_PITCH / (int64_t)elapsed;
+}
+
 static inline void flux_velocity_reset(struct flux_velocity *v, int y, uint64_t now)
 {
     *v = (struct flux_velocity){.y = y, .sampled = now, .moved = now};

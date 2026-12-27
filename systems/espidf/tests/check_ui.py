@@ -69,6 +69,7 @@ static inline int ledc_update_duty(int m,int c) {(void)m;(void)c;return 0;}
         "-DCONFIG_ASTER_AUDIO=1",
         "-DCONFIG_ASTER_AUDIO_RATE=16000",
         "-DCONFIG_ASTER_FLUX_ART_CACHE=8",
+        "-DCONFIG_IDF_TARGET_ESP32P4=1",
         "-DCONFIG_ASTER_TOUCH_CALIBRATION=1",
         "-DCONFIG_ASTER_AUDIO_BITS=16",
         '-DCONFIG_ASTER_BOARD_ID="osptek-p4-st7102"',

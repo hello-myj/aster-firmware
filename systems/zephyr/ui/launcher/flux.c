@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #if defined(ASTER_SYSTEM_ESP_IDF)
 #include "esp_app_desc.h"
+#include "sdkconfig.h"
 #endif
 #include "launcher.h"
 #include "ui_controls.h"
@@ -243,11 +244,9 @@ static lv_image_dsc_t chrome[ARRAY_SIZE(flux_icon_sizes)][ARRAY_SIZE(flux_icon_d
 
 static struct {
     lv_obj_t *obj;
-    lv_image_dsc_t icon;
     lv_draw_buf_t *art;
-    uint8_t *data;
     int entry;
-    bool dirty_art;
+    bool dirty_art, placeholder;
 } ribbons[RIBBONS];
 
 static struct {
@@ -269,7 +268,7 @@ static uint64_t sound_tick_ms, sound_sample_ms;
 static bool sound_return, sound_launch_started;
 static int sound_pending = -1;
 
-static void sound_play(int which, int speed)
+static void sound_play(int which, int64_t speed)
 {
     if (quiet || volume_pending == 0 || !aster_device_audio_get_volume()) {
         aster_device_audio_ui_stop();
@@ -280,10 +279,12 @@ static void sound_play(int which, int speed)
     unsigned gain = 1000;
     uint64_t now = aster_os_uptime_ms();
     if (which == S_TICK) {
-        unsigned velocity = abs(speed);
+        /* Gain reaches its floor at 1625 px/s. Clamp before abs and scaling
+         * so a jump across the wrap point cannot overflow either operation. */
+        int velocity = speed < -1625 || speed > 1625 ? 1625 : abs((int)speed);
         if (sound_tick_ms && now - sound_tick_ms < (velocity > 650 ? 160 : 95))
             return;
-        gain = MAX(350, 1000 - (int)velocity * 4 / 10);
+        gain = 1000 - velocity * 4 / 10;
     }
     switch (which) {
 #define SOUND_CASE(id, name) \
@@ -620,11 +621,9 @@ static void ribbon_cache_clear(void)
     art_clock = 0;
 }
 
-static void ribbon_cache_store(int slot)
+static void ribbon_cache_store(int entry, lv_draw_buf_t *art)
 {
-    int entry = ribbons[slot].entry;
-    lv_draw_buf_t *art = ribbons[slot].art;
-    if (!art || entry < 0 || entry >= entry_n || ribbons[slot].dirty_art || art_cache[entry] ||
+    if (!art || entry < 0 || entry >= entry_n || art_cache[entry] ||
         art->header.stride != FLUX_ART_WIDTH * sizeof(uint16_t))
         return;
     const uint16_t *pixels = (const uint16_t *)art->data;
@@ -672,9 +671,10 @@ static void ribbon_cache_clear(void)
 {
 }
 
-static void ribbon_cache_store(int slot)
+static void ribbon_cache_store(int entry, lv_draw_buf_t *art)
 {
-    (void)slot;
+    (void)entry;
+    (void)art;
 }
 
 static lv_draw_buf_t *ribbon_cache_restore(int entry)
@@ -716,31 +716,25 @@ static lv_draw_buf_t *ribbon_bake(lv_obj_t *obj)
     return db;
 }
 
-static void release_icon(int i)
+static void release_ribbon(int i)
 {
-    if (ribbons[i].art) {
-        ribbon_art_drop(ribbons[i].art);
-        ribbons[i].art = NULL;
-    }
-    if (ribbons[i].data) {
-        aster_os_free_external(ribbons[i].data);
-        ribbons[i].data = NULL;
-    }
+    ribbon_art_drop(ribbons[i].art);
+    ribbons[i].art = NULL;
 }
 
-static bool load_icon_locked(int i, const char *id)
+static uint8_t *load_icon_locked(const char *id, lv_image_dsc_t *image)
 {
     char dir[192], path[224];
     aster_os_entry_t st;
     aster_os_file_t f;
     if (aster_service_app_code_dir(dir, sizeof(dir), id))
-        return false;
+        return NULL;
     snprintf(path, sizeof(path), "%s/icon.bin", dir);
     if (aster_os_stat(path, &st) || st.size < ASTER_ICON_HDR_SIZE || st.size > 65536)
-        return false;
+        return NULL;
     uint8_t *data = aster_os_alloc_external(st.size);
     if (!data)
-        return false;
+        return NULL;
     aster_os_file_init(&f);
     int err = aster_os_file_open(&f, path, ASTER_OS_READ);
     if (!err) {
@@ -751,7 +745,7 @@ static bool load_icon_locked(int i, const char *id)
     if (err < 0 || (size_t)err != st.size || aster_icon_parse(data, st.size, &h) || h.w > 128 ||
         h.h > 128) {
         aster_os_free_external(data);
-        return false;
+        return NULL;
     }
     lv_color_format_t format = h.cf == ASTER_ICON_CF_A8         ? LV_COLOR_FORMAT_A8
                                : h.cf == ASTER_ICON_CF_RGB565   ? LV_COLOR_FORMAT_RGB565
@@ -759,10 +753,9 @@ static bool load_icon_locked(int i, const char *id)
                                                                 : LV_COLOR_FORMAT_UNKNOWN;
     if (format == LV_COLOR_FORMAT_UNKNOWN) {
         aster_os_free_external(data);
-        return false;
+        return NULL;
     }
-    ribbons[i].data = data;
-    ribbons[i].icon =
+    *image =
         (lv_image_dsc_t){.header = {.magic = LV_IMAGE_HEADER_MAGIC,
                                     .cf = format,
                                     .w = h.w,
@@ -770,42 +763,30 @@ static bool load_icon_locked(int i, const char *id)
                                     .stride = h.w * (h.cf == ASTER_ICON_CF_A8 ? 1 : 2)},
                          .data_size = h.data_size,
                          .data = data + ASTER_ICON_HDR_SIZE};
-    return true;
+    return data;
 }
 
-static bool load_icon(int i, const char *id)
+static uint8_t *load_icon(const char *id, lv_image_dsc_t *image)
 {
     /* Keep an icon read on the generation selected by the registry, including
   * the short interval in which an installer publishes and rescans. */
     aster_service_files_lock();
-    bool loaded = load_icon_locked(i, id);
+    uint8_t *loaded = load_icon_locked(id, image);
     aster_service_files_unlock();
     return loaded;
 }
 
-static void bind_ribbon(int slot, int idx)
+static lv_draw_buf_t *bake_entry(int idx, bool *placeholder)
 {
-    bool same = ribbons[slot].entry == idx;
-    if (same && ribbons[slot].art &&
-        (!ribbons[slot].dirty_art || drag.down || animating || launching))
-        return;
-    lv_image_set_src(ribbons[slot].obj, NULL);
-    if (same) {
-        if (ribbons[slot].art)
-            ribbon_art_drop(ribbons[slot].art);
-        ribbons[slot].art = NULL;
-    } else {
-        ribbon_cache_store(slot);
-        release_icon(slot);
-    }
-    ribbons[slot].entry = idx;
-    ribbons[slot].dirty_art = false;
-    if (!same && (ribbons[slot].art = ribbon_cache_restore(idx))) {
-        aster_flux_draw_prepare(ribbons[slot].art->data, ribbons[slot].art->header.stride);
-        lv_image_set_src(ribbons[slot].obj, ribbons[slot].art);
-        return;
-    }
     entry_t *e = &entries[idx];
+    lv_image_dsc_t image;
+    uint8_t *pixels = e->has_icon ? load_icon(e->id, &image) : NULL;
+    /* Never cache a temporary fallback after an SD or allocation failure.
+     * Only a visible card needs a placeholder at all. */
+    if (placeholder)
+        *placeholder = e->has_icon && !pixels;
+    else if (e->has_icon && !pixels)
+        return NULL;
     /* Bake text, color and original icon once per entry/font arrival.
   * Move/rotate the resulting RGB565 image directly: no nested label
   * layers and no re-rasterizing a 360x140 object tree on every drag. */
@@ -818,16 +799,16 @@ static void bind_ribbon(int slot, int idx)
             number = i + 1;
     snprintf(meta, sizeof(meta), "%02d / %s", number, e->code);
     text(o, meta, 43, 12, 240, INK, 16, 128);
-    if (e->has_icon && ((same && ribbons[slot].data) || load_icon(slot, e->id))) {
+    if (pixels) {
         lv_obj_t *img = lv_image_create(o);
-        lv_image_set_src(img, &ribbons[slot].icon);
+        lv_image_set_src(img, &image);
         /* SDK icons are normally 48px. Keep that native size rather than
    * enlarging to 56px before the whole ribbon is transformed again. */
         lv_image_set_pivot(img, 0, 0);
-        lv_image_set_scale(img, 48 * 256 / ribbons[slot].icon.header.w);
+        lv_image_set_scale(img, 48 * 256 / image.header.w);
         lv_image_set_antialias(img, true);
         lv_obj_set_pos(img, ax(47), ay(47));
-        if (ribbons[slot].icon.header.cf == LV_COLOR_FORMAT_A8) {
+        if (image.header.cf == LV_COLOR_FORMAT_A8) {
             lv_obj_set_style_image_recolor(img, lv_color_hex(INK), 0);
             lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
         }
@@ -857,14 +838,98 @@ static void bind_ribbon(int slot, int idx)
     text(o, code, 43, 113, 274, INK, 16, 128);
     box(o, 310, 0, 1, 140, 0x504354, 0);
     box(o, 323, 0, 1, 140, 0x504354, 0);
-    ribbons[slot].art = ribbon_bake(o);
+    lv_draw_buf_t *art = ribbon_bake(o);
     design_px = 0;
     lv_obj_delete(o);
+    aster_os_free_external(pixels);
+    return art;
+}
+
+static void bind_ribbon(int slot, int idx)
+{
+    bool same = ribbons[slot].entry == idx;
+    if (same && ribbons[slot].art &&
+        (!ribbons[slot].dirty_art || drag.down || animating || launching))
+        return;
+    lv_image_set_src(ribbons[slot].obj, NULL);
+    if (!same && !ribbons[slot].dirty_art && !ribbons[slot].placeholder)
+        ribbon_cache_store(ribbons[slot].entry, ribbons[slot].art);
+    release_ribbon(slot);
+    ribbons[slot].entry = idx;
+    ribbons[slot].dirty_art = false;
+    ribbons[slot].placeholder = false;
+    lv_draw_buf_t *cached = same ? NULL : ribbon_cache_restore(idx);
+    ribbons[slot].art = cached ? cached : bake_entry(idx, &ribbons[slot].placeholder);
     if (ribbons[slot].art) {
         aster_flux_draw_prepare(ribbons[slot].art->data, ribbons[slot].art->header.stride);
         lv_image_set_src(ribbons[slot].obj, ribbons[slot].art);
     }
 }
+
+#if CONFIG_ASTER_FLUX_ART_CACHE > 0 && defined(CONFIG_IDF_TARGET_ESP32P4)
+/* Warm one bounded text slice OR one off-screen card on an idle turn. Walk
+ * outwards once from the five initial ribbons. No queue or extra task can
+ * outlive the desktop, and a missed allocation just leaves a cold card. */
+static struct {
+    int center, next;
+    size_t offset;
+} warm;
+
+static void warm_idle(uint64_t now)
+{
+    if (page != HOME || !stage || warm.next >= count || now < last_draw + 500 ||
+        drag.down || animating || launching || modal || dirty || power_contacts_down ||
+        aster_qpanel_is_open())
+        return;
+    /* Start just outside the visible window, then revisit its captions.
+     * A built-in title can be ready before the SD face has its description. */
+    int step = (warm.next + RIBBONS) % count;
+    int delta = (step + 1) / 2;
+    int idx = ids[wrap(warm.center + (step & 1 ? delta : -delta), count)];
+    const entry_t *e = &entries[idx];
+    char line[sizeof(e->description) + sizeof(e->name) + sizeof("拉开")];
+    snprintf(line, sizeof(line), "%s拉开%s", e->description, e->name);
+    size_t end = strlen(line);
+    if (warm.offset < end) {
+        /* Never split a multibyte character. The next poll can accept touch
+         * before another batch of cold SD glyphs is requested. */
+        end = MIN(end, warm.offset + 12);
+        while (end > warm.offset && ((uint8_t)line[end] & 0xc0) == 0x80)
+            --end;
+        if (end > warm.offset) {
+            line[end] = 0;
+            aster_ui_font_warm((uint8_t)as(14), line + warm.offset);
+            warm.offset = end;
+            return;
+        }
+    }
+    warm.offset = 0;
+    warm.next++;
+    if (art_cache[idx])
+        return;
+    for (int i = 0; i < RIBBONS; ++i)
+        if (ribbons[i].entry == idx)
+            return;
+    /* The snapshot is built and removed synchronously on the LVGL worker.
+     * Its temporary children must not invalidate a stable desktop. */
+    lv_display_t *display = lv_obj_get_display(stage);
+    lv_display_enable_invalidation(display, false);
+    lv_draw_buf_t *art = bake_entry(idx, NULL);
+    lv_display_enable_invalidation(display, true);
+    ribbon_cache_store(idx, art);
+    ribbon_art_drop(art);
+}
+
+static void warm_reset(void)
+{
+    warm.center = selected[group];
+    warm.next = 0;
+    warm.offset = 0;
+}
+#else
+static void warm_idle(uint64_t now) { (void)now; }
+static void warm_reset(void) {}
+#endif
 
 static void caption(void)
 {
@@ -1511,7 +1576,7 @@ static void show_page(int next)
     if (body)
         lv_obj_delete(body);
     for (int i = 0; i < RIBBONS; i++)
-        release_icon(i);
+        release_ribbon(i);
     stage = description = position = pull_label = handle = filter_label = wifi_state = clock_value =
         clock_date = power_label = timeout_button = NULL;
     system_memory_label = NULL;
@@ -1543,9 +1608,10 @@ static void show_page(int next)
         lv_obj_add_flag(name, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
     }
-    if (next == HOME)
+    if (next == HOME) {
         build_home(status_h);
-    else if (next == FILTERS)
+        warm_reset();
+    } else if (next == FILTERS)
         build_filters();
     else if (next == MIXER)
         build_mixer();
@@ -2072,7 +2138,7 @@ void aster_launcher_hide(void)
     aster_device_audio_ui_release();
     lv_obj_clean(aster_ui_lvgl_screen());
     for (int i = 0; i < RIBBONS; i++) {
-        release_icon(i);
+        release_ribbon(i);
         ribbons[i].obj = NULL;
     }
     ribbon_cache_clear();
@@ -2152,6 +2218,7 @@ void aster_launcher_pump_idle(void)
             for (int i = 0; i < RIBBONS; i++)
                 ribbons[i].dirty_art = true;
             font_refresh_pending = true;
+            warm_reset();
         }
         lv_obj_invalidate(aster_ui_lvgl_screen());
     }
@@ -2450,10 +2517,8 @@ void aster_launcher_pump_idle(void)
         sound_pending = -1;
     } else if (visible && page == HOME && !launching && sound_group == group &&
                sound_now != sound_entry) {
-        int speed = drag.down               ? drag.track.speed
-                    : now > sound_sample_ms ? (int)((int64_t)(phase - sound_phase) *
-                                                    FLUX_RIBBON_PITCH / (now - sound_sample_ms))
-                                            : 0;
+        int64_t speed = drag.down ? drag.track.speed
+                                  : flux_phase_speed(phase, sound_phase, now - sound_sample_ms);
         sound_play(S_TICK, speed);
     }
     sound_entry = sound_now;
@@ -2472,8 +2537,10 @@ void aster_launcher_pump_idle(void)
             system_memory_refresh();
         aster_wifi_settings_tick();
         aster_qpanel_tick();
-        if (!power_idle.screen_off)
+        if (!power_idle.screen_off) {
             aster_ui_lvgl_pump();
+            warm_idle(now);
+        }
     }
 }
 

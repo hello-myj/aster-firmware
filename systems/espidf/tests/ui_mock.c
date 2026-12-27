@@ -12,6 +12,7 @@
 #include "ui_layout.h"
 #include "aster_device.h"
 #include "aster_services.h"
+#include "aster_deploy.h"
 #include "aster_kv.h"
 #include "aster_touch_cal.h"
 #include "aster_touch_cal_ui.h"
@@ -145,6 +146,16 @@ static void pump(unsigned ms)
         aster_idf_ui_idle();
         pause_ms(5);
     }
+}
+
+static bool font_caches_released(void)
+{
+    for (uint32_t i = 0; i < aster_font_sd_face_n(); i++) {
+        aster_font_cache_status_t face;
+        if (!aster_font_sd_cache_status(i, &face) || face.bytes || face.glyphs)
+            return false;
+    }
+    return true;
 }
 
 static int save(const char *directory, const char *name)
@@ -448,7 +459,7 @@ static int host_app_uninstall(const char *id, bool purge_data, uint32_t generati
     return 0;
 }
 
-static int host_mutex_create(aster_os_mutex_t *mutex) { (void)mutex; return 0; }
+static int host_mutex_create(aster_os_mutex_t *mutex) { mutex->handle = mutex; return 0; }
 static int host_mutex_lock(aster_os_mutex_t *mutex, uint32_t timeout)
 {
     (void)mutex;
@@ -704,6 +715,41 @@ int main(int argc, char **argv)
     }
     if (save(argv[1], "desktop"))
         return 4;
+    if (panel_w == 480 && panel_h == 480) {
+        uint32_t before, after, hits, bytes;
+        pump(1300);
+        aster_launcher_art_stats(&before, &hits, &bytes);
+        if (!bytes || bytes > 8 * 360 * 140 * 2)
+            return 28;
+        aster_launcher_show_page(0);
+        pump(50);
+        aster_launcher_art_stats(&after, &hits, &bytes);
+        if (before != after)
+            return 29;
+        /* The deployment overlay must not strand the console mailbox or
+         * start a delayed gesture after the user returns home. */
+        aster_deploy_snapshot status;
+        if (aster_deploy_init())
+            return 30;
+        aster_deploy_begin("ui.ast", 1000, 0);
+        aster_deploy_finish(0);
+        if (!aster_deploy_get(&status) || status.phase != ASTER_DEPLOY_DONE)
+            return 31;
+        char *bench[] = {"aster", "ui", "bench", "2"};
+        char *perf[] = {"aster", "ui", "perf"};
+        if (aster_idf_ui_command(4, bench))
+            return 32;
+        pump(30);
+        if (aster_idf_ui_command(3, perf))
+            return 33;
+        pump(30);
+        if (!aster_deploy_get(&status) || aster_idf_ui_command(3, perf))
+            return 34;
+        pump(30);
+        aster_deploy_dismiss(status.generation);
+        pump(100);
+        puts("PASS desktop prewarm and deployment mailbox");
+    }
     if (!check_calibration(argv[1])) {
         fputs("host touch calibration flow failed\n", stderr);
         return 16;
@@ -794,7 +840,19 @@ int main(int argc, char **argv)
         return 15;
     lv_obj_delete(wifi_parent);
     aster_qpanel_force_close();
+    aster_font_sd_warm(14, "应用");
+    if (font_caches_released())
+        return 35;
+    char *bench_request[] = {"aster", "ui", "bench", "2"};
+    char *stats_request[] = {"aster", "ui", "perf"};
+    if (aster_idf_ui_command(4, bench_request))
+        return 40;
     aster_idf_ui_before_app();
+    if (aster_idf_ui_command(4, bench_request) != ASTER_EBUSY ||
+        aster_idf_ui_command(3, stats_request) != ASTER_EBUSY)
+        return 41;
+    if (!font_caches_released())
+        return 36;
     aster_launcher_art_stats(&bakes, &hits, &cached);
     if (cached)
         return 12;
@@ -834,7 +892,14 @@ int main(int argc, char **argv)
         fputs("host exit dialog did not isolate the swipe from the next tap\n", stderr);
         return 17;
     }
+    aster_font_sd_warm(14, "应用");
+    if (font_caches_released())
+        return 37;
     aster_idf_ui_after_app(ASTER_OK);
+    if (!font_caches_released())
+        return 38;
+    if (aster_idf_ui_command(3, stats_request))
+        return 42;
     aster_idf_ui_before_app();
     for (unsigned i = 0; i < 5; i++) {
         aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COPY, 1048576, 4194304,
@@ -862,6 +927,8 @@ int main(int argc, char **argv)
     aster_idf_ui_install_progress(NULL, ASTER_INSTALL_COMMIT, 4194304, 4194304, "aster.opentyrian");
     aster_idf_ui_install_end();
     aster_idf_ui_after_app(ASTER_ETIMEDOUT);
+    if (!font_caches_released())
+        return 39;
     pump(150);
     lv_obj_t *home = aster_ui_lvgl_screen();
     if (!find_label(home, "应用无响应，已停止") || save(argv[1], "timeout"))

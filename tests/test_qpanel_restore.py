@@ -42,6 +42,7 @@ STUBS = r'''
 #define ESP_PLATFORM 1
 #define ASTER_IDF_HOST_TEST 1
 #include <assert.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <aster/display.h>
@@ -53,6 +54,9 @@ static uint16_t visible[N], wanted[N];
 static int64_t now;
 static unsigned allocs, frees, attempts, writes, pumps, exits;
 static bool fail_alloc, reject, frozen, app_active=true;
+static atomic_int perf_request = -1;
+static unsigned font_sessions = 1;
+static void aster_font_sd_session_end(void) { if (font_sessions) --font_sessions; }
 static int64_t esp_timer_get_time(void) { return now; }
 static void *aster_psram_alloc(size_t size) {
     if (fail_alloc) return NULL;
@@ -184,9 +188,10 @@ int main(void) {
     unsigned before=attempts;
     aster_idf_ui_after_app(0);
     assert(frees==1 && !app_active && !s_snap && snapshots==1 && releases==1);
+    assert(!font_sessions && !atomic_load(&perf_request));
     aster_idf_ui_after_app(0);
     assert(frees==1 && releases==1);
-    reject=fail_alloc=false; app_active=true;
+    reject=fail_alloc=false; app_active=true; font_sessions=1; atomic_store(&perf_request,-1);
     memset(visible,0xb2,sizeof(visible)); memcpy(wanted,visible,sizeof(wanted));
     now+=320000; app_tick();
     assert(attempts==before && !memcmp(visible,wanted,sizeof(wanted)));
@@ -200,6 +205,7 @@ int main(void) {
     frozen=true;
     aster_idf_ui_after_app(0);
     assert(!frozen && !s_snap && attempts==before && snapshots==2 && releases==2);
+    assert(!font_sessions && !atomic_load(&perf_request));
     return 0;
 }
 '''

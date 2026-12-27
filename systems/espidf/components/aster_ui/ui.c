@@ -34,6 +34,9 @@ static uint32_t pointer_x, pointer_y;
 static bool pressed, app_active;
 static bool redraw_after_error;
 static int (*launch_callback)(const char *);
+/* The consumer is the idle UI worker. A negative mailbox value closes the
+ * queue atomically while that worker belongs to an app or its installer. */
+enum { PERF_APP_BUSY = -1 };
 static atomic_int perf_request;
 
 static struct {
@@ -161,10 +164,14 @@ int aster_idf_ui_command(int argc, char **argv)
     return atomic_compare_exchange_strong(&perf_request, &empty, request) ? 0 : ASTER_EBUSY;
 }
 
-static void perf_tick(void)
+static void perf_tick(bool deploying)
 {
     uint64_t now = esp_timer_get_time();
     int request = atomic_exchange(&perf_request, 0);
+    if (deploying && bench_end) {
+        bench_end = bench_warm = 0;
+        puts("UI BENCH interrupted by deployment");
+    }
     if (request == 1)
         perf_print();
     else if (request == 2) {
@@ -182,6 +189,10 @@ static void perf_tick(void)
         printf("UI VOLUME percent=%d result=%d elapsed_us=%llu\n", request - 1000, result,
                (unsigned long long)(esp_timer_get_time() - start));
     } else if (request > 100) {
+        if (deploying) {
+            puts("UI BENCH busy: close the deployment result first");
+            return;
+        }
         if (app_active) {
             puts("UI BENCH busy: stop the application first");
             return;
@@ -466,13 +477,16 @@ void aster_idf_ui_idle(void)
 {
     if (!display)
         return;
-    if (aster_deploy_ui_tick()) {
+    /* The transfer result can stay visible until the user dismisses it.
+     * Drain queries here so a request cannot block the next shell command. */
+    bool deploying = aster_deploy_ui_tick();
+    perf_tick(deploying);
+    if (deploying) {
 #ifndef ASTER_IDF_HOST_TEST
         aster_idf_screenshot_poll(false);
 #endif
         return;
     }
-    perf_tick();
     uint64_t start = esp_timer_get_time();
     aster_launcher_pump_idle();
 #ifndef ASTER_IDF_HOST_TEST
@@ -486,6 +500,8 @@ void aster_idf_ui_idle(void)
 
 void aster_idf_ui_before_app(void)
 {
+    if (atomic_exchange(&perf_request, PERF_APP_BUSY) > 0)
+        puts("UI request cancelled: application started");
     aster_deploy_snapshot s;
     if (aster_deploy_get(&s))
         aster_deploy_dismiss(s.generation);
@@ -494,6 +510,7 @@ void aster_idf_ui_before_app(void)
     app_active = true;
     aster_launcher_hide();
     aster_qpanel_force_close();
+    aster_font_sd_session_begin();
     reset_app_touch();
 }
 
@@ -502,8 +519,10 @@ void aster_idf_ui_after_app(int result)
     app_active = false;
     aster_qpanel_on_app_stop();
     aster_idf_discard_glass();
+    aster_font_sd_session_end();
     reset_app_touch();
     aster_launcher_app_finished(result);
+    atomic_store(&perf_request, 0);
 }
 
 /* Installer runs on this same UI/APP worker after the guest has stopped.

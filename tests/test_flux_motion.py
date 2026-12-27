@@ -25,6 +25,18 @@ HEADER = '#include "' + str(ROOT / 'systems/zephyr/ui/launcher/flux_motion.h') +
 
 
 class Motion(unittest.TestCase):
+    def test_reverse_phase_speed_and_clock_bounds(self):
+        run_c('#include <assert.h>\n' + HEADER + r'''
+int main(void) {
+ assert(flux_phase_speed(-1000,0,100)==-1060);
+ assert(flux_phase_speed(0,-1000,100)==1060);
+ assert(flux_phase_speed(-2000,-1000,100)==-1060);
+ assert(flux_phase_speed(INT32_MIN,INT32_MAX,1)==-4294967295LL*106);
+ assert(!flux_phase_speed(100,0,0)&&!flux_phase_speed(-100,0,UINT64_MAX));
+ return 0;
+}
+''')
+
     def test_frame_cadence_and_time_based_catchup(self):
         source=(ROOT/'systems/zephyr/ui/launcher/flux.c').read_text()
         cadence=source[source.index('#define FLUX_FRAME_MS'):source.index('\n',source.index('#define FLUX_FRAME_MS'))]

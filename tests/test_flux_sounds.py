@@ -109,6 +109,8 @@ int main(void) {
  quiet=true;sound_play(S_TAP,0);assert(plays==5 && stops==1);
  quiet=false;volume_pending=0;sound_play(S_TAP,0);assert(plays==5 && stops==2);
  volume_pending=-1;volume=0;sound_play(S_TAP,0);assert(plays==5 && stops==3);
+ volume=70;now=1000;sound_play(S_TICK,INT64_MIN);assert(plays==6&&last_gain==350);
+ now=1200;sound_play(S_TICK,INT64_MAX);assert(plays==7&&last_gain==350);
  return 0;
 }
 '''
