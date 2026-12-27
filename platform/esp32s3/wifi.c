@@ -813,7 +813,7 @@ static int queue_wifi_job_impl(uint32_t op, const char *ssid, const char *psk)
 	k_mutex_lock(&job_mu, K_FOREVER);
 	if (!job_q_up) {
 		if (job_stack == NULL) {
-			job_stack = aster_dram_alloc(K_KERNEL_STACK_LEN(8192));
+			job_stack = aster_net_stack_alloc(K_KERNEL_STACK_LEN(8192));
 		}
 		if (job_stack == NULL) {
 			k_mutex_unlock(&job_mu);

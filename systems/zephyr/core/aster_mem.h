@@ -17,6 +17,25 @@ void *aster_dram_alloc(size_t size);
 void  aster_dram_free(void *ptr);
 void  aster_core_init(void);
 
+/* Network workers share one allocator. On Zephyr their stacks must fit even
+ * after an app, audio or the SD driver has fragmented the separate libc heap.
+ * Keep the stack in internal DRAM and use the kernel's native alignment. */
+#ifdef __ZEPHYR__
+#include <zephyr/kernel.h>
+static inline void *aster_net_stack_alloc(size_t bytes)
+{
+	return k_aligned_alloc(Z_KERNEL_STACK_OBJ_ALIGN, bytes);
+}
+
+static inline void aster_net_stack_free(void *stack)
+{
+	k_free(stack);
+}
+#else
+#define aster_net_stack_alloc aster_dram_alloc
+#define aster_net_stack_free aster_dram_free
+#endif
+
 /* Where the external (PSRAM) memory actually is, as the linker laid it out.
  *
  * Sizes declared in Kconfig (`CONFIG_ASTER_RAM_EXTERNAL`) say what the board

@@ -501,7 +501,7 @@ int aster_net_open(uint64_t owner, enum aster_net_kind kind, const char *host, u
         return -ENOMEM;
     }
     if (!worker_stack) {
-        worker_stack = aster_dram_alloc(K_KERNEL_STACK_LEN(NET_STACK));
+        worker_stack = aster_net_stack_alloc(K_KERNEL_STACK_LEN(NET_STACK));
         if (!worker_stack) {
             aster_psram_free(buf);
             k_mutex_unlock(&net_lock);

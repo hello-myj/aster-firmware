@@ -6,6 +6,67 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WifiRecovery(unittest.TestCase):
+    def test_scan_queue_with_small_libc_heap(self):
+        memory = (ROOT / 'systems/zephyr/core/aster_mem.h').read_text()
+        kernel = memory[memory.index('static inline void *aster_net_stack_alloc'):
+                        memory.index('#else', memory.index('static inline void *aster_net_stack_alloc'))]
+        source = (ROOT / 'platform/esp32s3/wifi.c').read_text()
+        start = source.index('static int queue_wifi_job_impl(')
+        submit = source[start:source.index('static int queue_wifi_job(', start)]
+        run_c(r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <errno.h>
+#include <string.h>
+#define K_FOREVER -1
+#define K_KERNEL_STACK_RESERVED 0
+#define K_KERNEL_STACK_LEN(n) (n)
+#define Z_KERNEL_STACK_OBJ_ALIGN 16
+#define K_PRIO_PREEMPT(n) (n)
+#define ASTER_WIFI_SSID_MAX 32
+enum { ASTER_PLAT_WIFI_OP_NONE, ASTER_PLAT_WIFI_OP_SCAN, ASTER_PLAT_WIFI_OP_CONNECT,
+       ASTER_PLAT_WIFI_OP_HOTSPOT_START };
+static _Alignas(16) uint8_t heap[82660];
+static size_t left, starts, submissions;
+static void *k_aligned_alloc(size_t align,size_t n) {
+    assert(align==16);
+    if(n>left)return NULL;
+    left-=n;return heap+sizeof(heap)-4-left-n;
+}
+static void k_free(void *stack){assert(stack!=NULL);}
+static void *aster_dram_alloc(size_t n){assert(n>7612);return NULL;}
+static int job_mu, job_q, wifi_job, job_scan_n, job_last_result;
+static bool job_q_up,job_busy,job_scan_valid;
+static void *job_stack;
+static uint32_t job_op;
+static char job_ssid[33],job_psk[65];
+static size_t job_psk_len;
+static struct {char ssid[33],psk[65];} hotspot_profile;
+static void k_mutex_lock(int *l,int t){assert(!*l && t==K_FOREVER);*l=1;}
+static void k_mutex_unlock(int *l){assert(*l);*l=0;}
+static void k_work_queue_start(int *q,void *p,size_t n,int prio,void *cfg){
+    assert(q==&job_q && !((uintptr_t)p%16) && n==8192 && prio==12 && !cfg);starts++;
+}
+static int k_work_submit_to_queue(int *q,int *w){
+    assert(q==&job_q && w==&wifi_job);submissions++;return 1;
+}
+''' + kernel + submit + r'''
+int main(void){
+    left=4096;
+    assert(queue_wifi_job_impl(ASTER_PLAT_WIFI_OP_SCAN,NULL,NULL)==-ENOMEM);
+    assert(!job_mu&&!job_q_up&&!job_busy&&!starts&&!submissions);
+    left=sizeof(heap)-4;
+    assert(!aster_dram_alloc(8192));
+    assert(!queue_wifi_job_impl(ASTER_PLAT_WIFI_OP_SCAN,NULL,NULL));
+    assert(job_busy&&job_op==ASTER_PLAT_WIFI_OP_SCAN&&starts==1&&submissions==1);
+    assert(queue_wifi_job_impl(ASTER_PLAT_WIFI_OP_SCAN,NULL,NULL)==-EBUSY);
+    job_busy=false;
+    assert(!queue_wifi_job_impl(ASTER_PLAT_WIFI_OP_SCAN,NULL,NULL));
+    assert(starts==1&&submissions==2&&left==sizeof(heap)-4-8192);
+}
+''')
+
     def test_idf_station_wait_releases_power_transition(self):
         source = (ROOT / 'systems/espidf/components/aster_connectivity/wifi_service.c').read_text()
         wait = source[source.index('static int wait_for_ipv4(void)'):

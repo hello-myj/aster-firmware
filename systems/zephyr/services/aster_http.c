@@ -476,7 +476,7 @@ static int http_worker_ensure(void)
 {
     if (http_stack)
         return 0;
-    http_stack = aster_dram_alloc(K_KERNEL_STACK_LEN(HTTP_STACK));
+    http_stack = aster_net_stack_alloc(K_KERNEL_STACK_LEN(HTTP_STACK));
     if (!http_stack)
         return -ENOMEM;
     k_thread_create(&http_thread, http_stack, HTTP_STACK, http_worker, NULL, NULL, NULL,

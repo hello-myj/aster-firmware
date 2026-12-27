@@ -126,6 +126,9 @@ static void failed(int err)
 	case -EBUSY:
 		notify("正在处理，请稍候");
 		break;
+	case -ENOMEM:
+		notify("内存不足，请稍后重试");
+		break;
 	case -EINVAL:
 		notify("名称最多32字节，密码8–63位");
 		break;
@@ -175,12 +178,21 @@ static void details_cb(lv_event_t *e)
 	show(WIFI_DETAILS, NULL);
 }
 
+static void scan_failed(int err)
+{
+	aster_service_logf(2, "Wi-Fi scan failed (%d)", err);
+	if (err == -EBUSY)
+		notify("正在处理，请稍候");
+	else
+		notify(err == -ENOMEM ? "内存不足，无法扫描网络" : "扫描失败，请稍后重试");
+}
+
 static void scan_cb(lv_event_t *e)
 {
 	(void)e;
 	int err = aster_device_wifi_scan_start();
 	if (err)
-		failed(err);
+		scan_failed(err);
 	else {
 		pending = ASTER_PLAT_WIFI_OP_SCAN;
 		set_text(scan_label, "扫描中");
@@ -654,13 +666,19 @@ void aster_wifi_settings_tick(void)
 	if (pending && !op && last == pending) {
 		uint32_t completed = pending;
 		pending = 0;
-		if (err)
-			failed(err);
-		else if (completed == ASTER_PLAT_WIFI_OP_SCAN) {
-			if (!aster_device_wifi_scan_results(aps, ASTER_WIFI_AP_MAX, &ap_count)) {
+		if (completed == ASTER_PLAT_WIFI_OP_SCAN) {
+			int found = 0;
+			if (!err)
+				err = aster_device_wifi_scan_results(aps, ASTER_WIFI_AP_MAX, &found);
+			if (!err) {
+				ap_count = found;
 				list_rows();
-			}
-		} else if (completed == ASTER_PLAT_WIFI_OP_FORGET)
+				aster_service_logf(3, "Wi-Fi scan results=%d", found);
+			} else
+				scan_failed(err);
+		} else if (err)
+			failed(err);
+		else if (completed == ASTER_PLAT_WIFI_OP_FORGET)
 			notify("已忘记此网络");
 	}
 	set_text(scan_label, op == ASTER_PLAT_WIFI_OP_SCAN ? "扫描中" : "扫描");

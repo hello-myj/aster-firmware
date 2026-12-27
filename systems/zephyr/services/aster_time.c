@@ -87,7 +87,7 @@ static void time_sync_reap(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	k_thread_join(&s_time_thread, K_FOREVER);
-	aster_dram_free(s_time_stack);
+	aster_net_stack_free(s_time_stack);
 	s_time_stack = NULL;
 	atomic_set(&s_time_busy, 0);
 }
@@ -98,7 +98,7 @@ static void time_sync_spawn(struct k_work *work)
 	if (!atomic_cas(&s_time_busy, 0, 1)) {
 		return;
 	}
-	s_time_stack = aster_dram_alloc(K_KERNEL_STACK_LEN(TIME_SYNC_STACK));
+	s_time_stack = aster_net_stack_alloc(K_KERNEL_STACK_LEN(TIME_SYNC_STACK));
 	if (!s_time_stack) {
 		atomic_set(&s_time_busy, 0);
 		k_work_reschedule(&s_time_sync_work, TIME_SYNC_RETRY);
