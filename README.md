@@ -10,10 +10,10 @@
 
 - **立创 ESP32-S3 实战派**。Zephyr，240×320，应用目标 `xtensa`，设备标识 `aster.esp32s3.lckfb`。使用下方默认配置。
 - **鱼鹰光电 P4C5**。ESP-IDF 6.0，ST7102 480×480，外接 C5 提供 Wi-Fi。应用目标 `riscv`，设备标识 `osptek-p4-st7102`。[接线、构建与烧录](boards/osptek_p4/README.md)
-- **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。板上可使用本地播放器、经典蓝牙音频和 USB 读卡器。[板级说明](boards/fakepod_s31/README.md)
+- **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。支持本地播放器和经典蓝牙音频。需要 USB 读卡器时，请按[板级说明](boards/fakepod_s31/README.md#usb-读卡器)启用可选配置。
 - **微雪 ESP32-S3-Touch-LCD-3.5B**。Zephyr 实验性配置，应用目标 `xtensa`。使用 `boards/waveshare_35b/selection.conf` 单独构建。[板级说明](boards/waveshare_35b/README.md)
 
-5.0.0 提供前三款板的整机镜像。P4C5 用于 P4 v3.x，立创 S3 使用独立的 Xtensa 包。P4C5 和 S31 可共用 RISC-V 离线 SD 包，两者的固件镜像不同。P4C5 和立创 S3 已实机验证，S31 本轮只做了编译和离线检查。微雪板保留源码配置。
+5.0.0 提供前三款板的整机镜像。P4C5 用于 P4 v3.x，立创 S3 使用独立的 Xtensa 包。P4C5 和 S31 可共用 RISC-V 离线 SD 包，两者的固件镜像不同。P4C5 和立创 S3 已实机验证。S31 的[实机记录](docs/fakepod-s31-hifi-design.zh-CN.md#abi-5-实机复核)对应启用 USB 读卡器的构建，公开的默认镜像关闭了该选项。微雪板保留源码配置。
 
 ## 开发与验证
 

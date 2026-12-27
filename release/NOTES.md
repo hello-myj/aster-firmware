@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 鱼鹰光电 P4C5，P4 v3.x，ST7102 480×480 | `aster-firmware-5.0.0-osptek-p4-st7102.bin` | `aster-sd-5.0.0-riscv.zip` | 实机应用分区、已修复的引导器、桌面和联网商城 |
 | 立创实战派 ESP32-S3，240×320 | `aster-firmware-5.0.0-lckfb-s3.bin` | `aster-sd-5.0.0-xtensa.zip` | 实机单镜像、Wi-Fi、重启和联网商城 |
-| FAKE POD NANO PRO，ESP32-S31，460×460 | `aster-firmware-5.0.0-fakepod-s31.bin` | `aster-sd-5.0.0-riscv.zip` | 编译、板型、分区与安装检查，尚未实机验证 |
+| FAKE POD NANO PRO，ESP32-S31，460×460 | `aster-firmware-5.0.0-fakepod-s31.bin` | `aster-sd-5.0.0-riscv.zip` | 默认镜像通过编译、板型、分区与安装检查。实机另用[开启 USB 读卡器的构建](../boards/fakepod_s31/README.md#usb-读卡器) |
 
 **先核对板型和芯片修订，再保存重要数据。** 三个 BIN 均为从 `0x0` 写入的完整镜像。P4、S31 包含启动程序、分区表和初始 OTA 数据，写入会覆盖范围内的原有设置。立创 S3 采用单镜像启动。请对照 `SHA256SUMS.txt` 校验文件，保持供电稳定。相同 CPU 架构的开发板也要选各自的固件。
 
