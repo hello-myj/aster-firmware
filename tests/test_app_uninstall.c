@@ -30,6 +30,8 @@ static void install(int slot)
     PUT(path, "\0asm0000");
     snprintf(path, sizeof(path), "%s/app.aot", dir);
     PUT(path, "\0aot0000");
+    snprintf(path, sizeof(path), "%s/icon.bin", dir);
+    PUT(path, "app-icon");
     snprintf(path, sizeof(path), "%s/assets/sub/asset", dir);
     PUT(path, "asset");
     if (slot >= 0) {
@@ -88,6 +90,75 @@ static void check_removed(void)
     assert(!EXISTS(BASE "/.v0") && !EXISTS(BASE "/.v1"));
     assert(!EXISTS(BASE "/manifest.json") && !EXISTS(BASE "/package.ast"));
     assert(!EXISTS(BASE "/app.wasm") && !EXISTS(BASE "/app.aot") && !EXISTS(BASE "/assets"));
+}
+
+static void check_program(int slot)
+{
+    assert(aster_app_mgr_count() == 1 && !strcmp(recs[0].id, ID) && recs[0].code_slot == slot);
+    assert(!EXISTS(RECEIPT) && EXISTS(BASE "/data"));
+    for (int i = -1; i <= slot; ++i) {
+        char dir[128], path[160];
+        assert(!aster_versions_dir(dir, sizeof(dir), BASE, i));
+        static const char *const files[] = {
+            "package.ast", "app.wasm", "app.aot", "assets/sub/asset", "icon.bin", "manifest.json"
+        };
+        for (size_t j = 0; j < ARRAY_SIZE(files); ++j) {
+            snprintf(path, sizeof(path), "%s/%s", dir, files[j]);
+            assert(EXISTS(path));
+        }
+        if (i >= 0) {
+            snprintf(path, sizeof(path), BASE "/.active%d", i);
+            assert(EXISTS(path));
+        }
+    }
+}
+
+static void clear_only(void)
+{
+    for (int slot = -1; slot <= 1; ++slot) {
+        setup(slot);
+        uint32_t generation = recs[0].generation;
+        assert(aster_app_mgr_clear_data(ID, generation + 1) == ASTER_ESTATE);
+        assert(aster_app_mgr_clear_data(ID ".child", 0) == ASTER_ENOENT);
+        assert(aster_app_mgr_clear_data("Test.App", 0) != ASTER_OK);
+        assert(aster_app_mgr_clear_data(ID ".", 0) == ASTER_EINVAL);
+        assert(aster_app_mgr_clear_data(NULL, 0) == ASTER_EINVAL);
+        sleeping = true;
+        assert(aster_app_mgr_clear_data(ID, 0) == ASTER_EBUSY);
+        sleeping = false;
+        strcpy(pending_install.owner, ID);
+        assert(aster_app_mgr_clear_data(ID, 0) == ASTER_EBUSY);
+        pending_install.owner[0] = 0;
+        recs[0].state = ASTER_APP_STATE_RUNNING;
+        assert(aster_app_mgr_clear_data(ID, generation) == ASTER_EBUSY);
+        recs[0].state = ASTER_APP_STATE_PAUSED;
+        assert(aster_app_mgr_clear_data(ID, generation) == ASTER_EBUSY);
+        check_private(true);
+        recs[0].state = ASTER_APP_STATE_CRASHED;
+        fail_op = "unlink";
+        fail_path = "level/save";
+        assert(aster_app_mgr_clear_data(ID, generation) == ASTER_EIO);
+        check_program(slot);
+        fail_op = NULL;
+        assert(!aster_app_mgr_clear_data(recs[0].id, generation));
+        check_private(false);
+        check_program(slot);
+        assert(recs[0].generation == generation);
+        assert(!aster_app_mgr_clear_data(ID, 0));
+        assert(aster_app_mgr_scan() == 1);
+        check_program(slot);
+        PUT(BASE "/data/new", "new");
+        assert(aster_app_mgr_clear_data(ID, generation) == ASTER_ESTATE);
+        assert(EXISTS(BASE "/data/new"));
+        assert(!aster_app_mgr_clear_data(ID, recs[0].generation));
+        assert(!EXISTS(BASE "/data/new"));
+        done();
+    }
+    setup(-1);
+    PUT(BASE "/manifest.json", "{\"format\":1,\"installed\":1,\"id\":\"test.foreign\"}");
+    assert(aster_app_mgr_clear_data(ID, 0) == ASTER_ECORRUPT);
+    check_private(true);
+    done();
 }
 
 static void guards(void)
@@ -213,10 +284,10 @@ static void failures(void)
 
 /* Exit after every filesystem operation. On restart the only visible app
  * must be the selected version, or none; never the inactive or flat copy. */
-static void interruptions(void)
+static void interruptions(bool only_data)
 {
     setup(1);
-    assert(!aster_app_mgr_uninstall_ex(ID, true, 0));
+    assert(!(only_data ? aster_app_mgr_clear_data(ID, 0) : aster_app_mgr_uninstall_ex(ID, true, 0)));
     unsigned operations = operation_count;
     done();
     for (unsigned i = 1; i <= operations; ++i) {
@@ -225,11 +296,23 @@ static void interruptions(void)
         assert(child >= 0);
         if (!child) {
             crash_at = i;
-            aster_app_mgr_uninstall_ex(ID, true, 0);
+            if (only_data)
+                aster_app_mgr_clear_data(ID, 0);
+            else
+                aster_app_mgr_uninstall_ex(ID, true, 0);
             _exit(23);
         }
         int status;
         assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 77);
+        if (only_data) {
+            assert(aster_app_mgr_init() == 1);
+            check_program(1);
+            assert(!aster_app_mgr_clear_data(ID, recs[0].generation));
+            check_private(false);
+            check_program(1);
+            done();
+            continue;
+        }
         if (aster_app_mgr_init()) {
             assert(recs[0].code_slot == 1);
             check_private(true);
@@ -259,6 +342,8 @@ int main(void)
     identities();
     reinstall();
     failures();
-    interruptions();
+    clear_only();
+    interruptions(false);
+    interruptions(true);
     return 0;
 }

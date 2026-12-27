@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. Hardware callbacks here are test doubles. */
 #include "aster_idf_ui.h"
 #include "aster_idf_runtime.h"
+#include "graphics.h"
 #include "aster_platform.h"
 #include "aster_storage.h"
 #include "aster_app_mgr.h"
@@ -37,12 +38,12 @@ static bool wifi_connected;
 static int audio_volume = 70;
 static bool empty_catalog;
 static unsigned launch_attempts;
-static unsigned removals;
+static unsigned removals, data_clears;
 static bool purged;
 static bool watch_cards;
 static unsigned watched_updates, dimmest_card;
 static bool deferred, recovered;
-static bool restoring;
+static bool restoring, refused_restore;
 static unsigned restored_frames;
 
 /* Watch the actual scanout after every submitted rectangle, not only after
@@ -95,6 +96,10 @@ static int present_canvas(const uint8_t *canvas, uint32_t y, uint32_t height, bo
         abort();
     if (!last)
         return 0;
+    if (restoring && !refused_restore) {
+        refused_restore = true;
+        return -1;
+    }
     if (watch_cards && !deferred) {
         deferred = true;
         return -1;
@@ -418,6 +423,15 @@ static bool host_app_find(const char *id, aster_service_app_t *out)
     return false;
 }
 
+static int host_app_clear_data(const char *id, uint32_t generation)
+{
+    aster_service_app_t app;
+    if (!host_app_find(id, &app) || !generation || generation != app.generation)
+        return ASTER_ESTATE;
+    ++data_clears;
+    return ASTER_OK;
+}
+
 static int host_app_uninstall(const char *id, bool purge_data, uint32_t generation)
 {
     aster_service_app_t app;
@@ -556,24 +570,33 @@ static bool check_removal(const char *directory)
 {
     int h = aster_ui_launcher_status_height(panel_w, panel_h);
     const aster_ui_launcher_home_t home = aster_ui_launcher_home(panel_w, panel_h, h, 24);
-    for (int step = 0; step < 3; step++) {
+    for (int step = 0; step < 5; step++) {
         x = home.stage.x + home.stage.w / 2;
         y = home.status_h + home.stage.y + home.stage.h / 2;
         contact = true;
         pump(720);
         contact = false;
         pump(90);
-        if (!feedback_fits("卸载") || !feedback_fits("取消") || !feedback_fits("同时清除数据…"))
+        if (!feedback_fits("仅卸载") || !feedback_fits("取消") || !feedback_fits("清除数据…") ||
+            !feedback_fits("卸载并清除"))
             return false;
         if (step == 0) {
-            if (save(directory, "uninstall") || !press_action("同时清除数据…") ||
-                !press_action("取消") || removals)
+            if (save(directory, "uninstall") || !press_action("清除数据…") ||
+                save(directory, "clear-data-confirm") || !press_action("取消") || removals || data_clears)
                 return false;
         } else if (step == 1) {
-            if (!press_action("卸载") || removals != 1 || purged)
+            if (!press_action("清除数据…") || data_clears || !press_action("确认清除") ||
+                data_clears != 1 || removals || !feedback_fits("已清除数据，应用保留") ||
+                !host_app_count())
                 return false;
-        } else if (!press_action("同时清除数据…") || removals != 1 ||
-                   save(directory, "purge-confirm") || !press_action("确认清除") ||
+        } else if (step == 2) {
+            if (!press_action("卸载并清除") || !press_action("取消") || removals || data_clears != 1)
+                return false;
+        } else if (step == 3) {
+            if (!press_action("仅卸载") || removals != 1 || purged || data_clears != 1)
+                return false;
+        } else if (!press_action("卸载并清除") || removals != 1 ||
+                   save(directory, "purge-confirm") || !press_action("确认卸载") ||
                    removals != 2 || !purged || !feedback_fits("已卸载，清理未完成"))
             return false;
     }
@@ -640,6 +663,7 @@ static const aster_services_ops_t ui_services = {
     .size = sizeof(ui_services), .version = ASTER_SERVICES_API_VERSION, .name = "idf-ui-test",
     .app_count = host_app_count, .app_snapshot = host_app_snapshot, .app_start = launch,
     .app_find = host_app_find, .app_uninstall = host_app_uninstall,
+    .app_clear_data = host_app_clear_data,
     .registry_callback = aster_app_mgr_set_change_cb, .app_code_dir = aster_storage_app_code_dir,
     .storage_mounted = aster_storage_mounted, .kv_get = aster_kv_get, .kv_set = aster_kv_set,
     .kv_delete = aster_kv_delete,
@@ -794,6 +818,12 @@ int main(int argc, char **argv)
         return 8;
     restoring = true;
     aster_qpanel_close(true);
+    if (panel_w == 480) {
+        if (!refused_restore || restored_frames || memcmp(snapshot, pixels, panel_bytes()))
+            return 29;
+        pause_ms(50);
+        aster_idf_retry_restore();
+    }
     restoring = false;
     if (restored_frames != 1)
         return 28;

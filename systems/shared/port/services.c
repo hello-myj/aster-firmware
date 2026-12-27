@@ -83,6 +83,7 @@ const aster_services_ops_t aster_services_backend = {
     .app_start = aster_runtime_launch_async,
     .app_queue_install = aster_app_mgr_queue_install,
     .app_uninstall = aster_app_mgr_uninstall_ex,
+    .app_clear_data = aster_app_mgr_clear_data,
     .registry_callback = aster_app_mgr_set_change_cb,
     .files_lock = aster_app_mgr_files_lock,
     .files_unlock = aster_app_mgr_files_unlock,

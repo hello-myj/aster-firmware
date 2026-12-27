@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <aster/system.h>
-#define ASTER_SERVICES_API_VERSION 2u
+#define ASTER_SERVICES_API_VERSION 3u
 #define ASTER_SERVICE_MAX_APPS 64
 #define ASTER_SERVICE_DESCRIPTION_MAX 128
 /* Owned snapshot: valid after subsequent registry changes, with no borrowed

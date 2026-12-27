@@ -65,9 +65,8 @@ static lv_obj_t *s_wifi_btn, *s_wifi_btn_lbl;
 #endif
 static lv_obj_t *s_theme_name, *s_theme_btn;
 static lv_obj_t *s_dot_sd, *s_sd_lbl;
-/* What the sheet is covering, when what it is covering is an APP. NULL until
- * the first in-app open; the 150 KB is only ever asked for by a context that
- * can actually use it. */
+/* Private to the current app's UI session. Reuse the snapshot between
+ * opens, then release it at app teardown. LVGL never borrows this buffer. */
 static uint8_t *s_snap;
 /* The guest is not allowed on the glass while this is set. It is exactly
  * "a sheet is up over an app and s_snap is the truth", so it is armed with
@@ -337,7 +336,9 @@ static void glass_put_back(void)
 	 * passing bytes/row makes the staging gather step twice as far per row
 	 * as the buffer holds and read off its end. `true` is the byte order:
 	 * the glass record is panel order, which is what the record wants. */
-	aster_device_display_write_at_ex(s_snap, 0, 0, lw, lh, lw, true);
+	int err = aster_device_display_write_at_ex(s_snap, 0, 0, lw, lh, lw, true);
+	if (err)
+		aster_service_logf(2, "qpanel: snapshot submission returned %d", err);
 	/* write_at_ex hands a whole-panel rect to the async worker and returns
 	 * before the wire is finished. The guest resumes the moment this
 	 * function returns, so without the drain its next present would race
@@ -1135,6 +1136,12 @@ void aster_qpanel_on_app_stop(void)
 	 * would leave the flag armed, and the next app would start with its
 	 * presents already swallowed -- a black screen with no obvious cause. */
 	s_frozen = false;
+	/* Normal restore drains its writer; a deferred IDF restore holds an
+	 * independent native copy. Neither can retain this panel-order array. */
+	if (s_snap) {
+		aster_os_free_external(s_snap);
+		s_snap = NULL;
+	}
 }
 
 void aster_qpanel_dismiss(void)

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import test_install_io
-from test_waveshare import ROOT
+from test_waveshare import ROOT, run_c
 
 SERVICES = ROOT / 'systems/zephyr/services'
 
@@ -58,11 +58,59 @@ static int fat_stat(const char *path, struct fs_dirent *st) {
             mgr[mgr.index('static K_MUTEX_DEFINE(files_lock)'):mgr.index('static int power_guarded_install(')] +
             mgr[mgr.index('static int rmrf('):mgr.index('/* Serial callers')] +
             re.search(r'static struct\s*\{[^{}]*\}\s*pending_install;', mgr).group() + '\n' +
-            mgr[mgr.index('int aster_app_mgr_uninstall_ex('):] +
+            mgr[mgr.index('static int manage_app('):] +
             Path(__file__).with_suffix('.c').read_text())
 
 
 class AppUninstall(unittest.TestCase):
+    def test_clear_data_is_distinct_from_uninstall_on_both_consoles(self):
+        idf = (ROOT/'systems/espidf/components/aster_apps/apps.c').read_text()
+        start = idf.index('    if (!strcmp(argv[2], "uninstall"))')
+        idf = idf[start:idf.index('    if (!strcmp(argv[2], "info"))', start)]
+        zephyr = (ROOT/'systems/zephyr/shell/aster_cmd.c').read_text()
+        zephyr = zephyr[zephyr.index('static int cmd_app_clear_data('):
+                         zephyr.index('static int cmd_app_start(')]
+        run_c(r'''
+#include <aster/error.h>
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+struct shell { int unused; };
+#define shell_print(sh,...) ((void)sh)
+#define shell_error(sh,...) ((void)sh)
+static int cleared, removed, result;
+static int aster_app_mgr_clear_data(const char *id, unsigned generation) {
+    assert(!strcmp(id,"test.app") && !generation);
+    ++cleared;
+    return result;
+}
+static int aster_app_mgr_uninstall_ex(const char *id, bool purge, unsigned generation) {
+    assert(!strcmp(id,"test.app") && !generation);
+    removed += purge ? 2 : 1;
+    return 0;
+}
+static int idf_command(int argc, char **argv) {
+''' + idf + r'''
+    return ASTER_EINVAL;
+}
+''' + zephyr + r'''
+int main(void) {
+    char *argv[]={"aster","app","clear-data","test.app","--purge-data"};
+    assert(idf_command(3,argv)==ASTER_EINVAL && idf_command(5,argv)==ASTER_EINVAL);
+    assert(cmd_app_clear_data(NULL,1,argv+2)==-EINVAL && cmd_app_clear_data(NULL,3,argv+2)==-EINVAL);
+    assert(!cleared && !removed);
+    assert(!idf_command(4,argv) && !cmd_app_clear_data(NULL,2,argv+2));
+    result=ASTER_EBUSY;
+    assert(idf_command(4,argv)==result && cmd_app_clear_data(NULL,2,argv+2)==result);
+    assert(cleared==4 && !removed);
+    argv[2]="uninstall";
+    assert(!idf_command(4,argv) && removed==1);
+    assert(!idf_command(5,argv) && removed==3 && cleared==4);
+}
+''')
+
     def test_registry_and_cleanup(self):
         includes = [ROOT / 'common/include', ROOT / 'common/package', ROOT / 'contract/include', SERVICES]
         program = source()

@@ -106,6 +106,9 @@ bool aster_app_mgr_finish_install_progress(const char *owner,bool execute,aster_
  * Use generation zero for explicit CLI removal or retry by exact ID. */
 int aster_app_mgr_uninstall_ex(const char *id, bool purge_data, uint32_t generation);
 int aster_app_mgr_uninstall(const char *id);
+/* System UI and trusted console only. Keep the installed program, both
+ * code generations, and the registration. Never exposed to guests. */
+int aster_app_mgr_clear_data(const char *id, uint32_t generation);
 /* read manifest.json fields into rec (used by scan) */
 int  aster_app_mgr_read_manifest(const char *id, aster_manifest_t *m);
 

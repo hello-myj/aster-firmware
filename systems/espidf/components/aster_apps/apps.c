@@ -355,6 +355,12 @@ int aster_idf_apps_command(int argc, char **argv)
     }
     if (argc != 4)
         return ASTER_EINVAL;
+    if (!strcmp(argv[2], "clear-data")) {
+        int result = aster_app_mgr_clear_data(argv[3], 0);
+        if (!result)
+            puts("private data cleared, app kept");
+        return result;
+    }
     if (!strcmp(argv[2], "info")) {
         aster_app_rec_t rec;
         if (!aster_app_mgr_find_snapshot(argv[3], &rec))

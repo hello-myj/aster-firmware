@@ -428,7 +428,7 @@ static int power_guarded_install(const char *src_path)
 	return err;
 }
 
-static int rmrf(const char *path)
+static int rmrf(const char *path, bool keep_root)
 {
 	/* Walk untrusted nesting with a single iterator and a bounded path.
 	 * A recursive walk would put one FAT directory handle on the task
@@ -482,6 +482,8 @@ static int rmrf(const char *path)
 			return err ? err : close;
 		if (descend)
 			continue;
+		if (used == root && keep_root)
+			return 0;
 		err = fs_unlink(current);
 		if (err || used == root)
 			return err;
@@ -543,7 +545,7 @@ static int remove_part(const char *base, const char *leaf, bool tree)
 		return err == -ENOENT ? 0 : err;
 	if (st.type != (tree ? FS_DIR_ENTRY_DIR : FS_DIR_ENTRY_FILE))
 		return -EINVAL;
-	return tree ? rmrf(path) : fs_unlink(path);
+	return tree ? rmrf(path, false) : fs_unlink(path);
 }
 
 static int remove_empty(const char *path)
@@ -574,6 +576,30 @@ static int remove_program(const char *dir)
 	return remove_part(dir, "assets", true);
 }
 
+static int clear_private_data(const char *base, bool installed)
+{
+	/* The old flat KV names can belong to more than one ID. Restrict
+	 * cleanup to the exact per-app directories. Keep the installed roots
+	 * so an interrupted clear cannot leave the application without /data. */
+	static const char *const names[] = {"data", "cache", "kv"};
+	for (size_t i = 0; i < ARRAY_SIZE(names); ++i) {
+		char path[160];
+		int n = snprintf(path, sizeof(path), "%s/%s", base, names[i]);
+		if (n < 0 || n >= (int)sizeof(path))
+			return ASTER_EINVAL;
+		struct fs_dirent st;
+		int err = fs_stat(path, &st);
+		if (err == -ENOENT) {
+			if (installed && i == 0 && aster_storage_mkdir_p(path))
+				return ASTER_EIO;
+			continue;
+		}
+		if (err || st.type != FS_DIR_ENTRY_DIR || rmrf(path, installed))
+			return ASTER_EIO;
+	}
+	return ASTER_OK;
+}
+
 static int cleanup_uninstalled(const char *base, const char *removed, bool purge)
 {
 	int err = remove_part(base, ".active0", false);
@@ -591,14 +617,9 @@ static int cleanup_uninstalled(const char *base, const char *removed, bool purge
 		err = remove_program(base);
 	if (err || !purge)
 		return err;
-	/* The old flat system KV format cannot distinguish id.key from
-	 * id.child.key. Only remove the per-application tree. */
-	static const char *const private_dirs[] = {"data", "cache", "kv"};
-	for (size_t i = 0; i < ARRAY_SIZE(private_dirs); ++i) {
-		err = remove_part(base, private_dirs[i], true);
-		if (err)
-			return err;
-	}
+	err = clear_private_data(base, false);
+	if (err)
+		return err;
 	err = remove_empty(base);
 	if (!err)
 		err = remove_part(removed, "manifest.json", false);
@@ -669,7 +690,9 @@ static int retire_manifest(const char *base, const char *removed, const char *id
 	return ASTER_OK;
 }
 
-static int app_uninstall_locked(const char *id, bool purge, uint32_t generation)
+enum app_change { UNINSTALL_ONLY, UNINSTALL_PURGE, CLEAR_DATA_ONLY };
+
+static int app_change_locked(const char *id, enum app_change action, uint32_t generation)
 {
 	/* files_lock excludes launch reservations, installs and registry scans.
 	 * Never hold reg_lock across a directory walk. */
@@ -685,6 +708,8 @@ static int app_uninstall_locked(const char *id, bool purge, uint32_t generation)
 	}
 	int slot = r ? r->code_slot : -1;
 	k_mutex_unlock(&reg_lock);
+	if (!r && action == CLEAR_DATA_ONLY)
+		return ASTER_ENOENT;
 
 	char base[128], removed[128];
 	aster_storage_app_dir(base, sizeof(base), id);
@@ -697,6 +722,13 @@ static int app_uninstall_locked(const char *id, bool purge, uint32_t generation)
 	if (r) {
 		if (err || current.slot != slot)
 			return err ? ASTER_EIO : ASTER_ESTATE;
+		if (action == CLEAR_DATA_ONLY) {
+			char dir[128];
+			if (aster_versions_dir(dir, sizeof(dir), base, slot))
+				return ASTER_EINVAL;
+			err = owned_manifest(dir, id);
+			return err ? err : clear_private_data(base, true);
+		}
 		err = retire_manifest(base, removed, id, slot);
 		if (err)
 			return err;
@@ -733,7 +765,7 @@ static int app_uninstall_locked(const char *id, bool purge, uint32_t generation)
 			}
 		}
 	}
-	err = cleanup_uninstalled(base, removed, purge);
+	err = cleanup_uninstalled(base, removed, action == UNINSTALL_PURGE);
 	if (err) {
 		LOG_ERR("uninstall %s: %d", id, err);
 		return ASTER_EIO;
@@ -1018,7 +1050,7 @@ int aster_app_mgr_install_reuse(const char *digest, uint64_t *missing)
 }
 #endif
 
-int aster_app_mgr_uninstall_ex(const char *id, bool purge_data, uint32_t generation)
+static int manage_app(const char *id, enum app_change action, uint32_t generation)
 {
 	if (!aster_pkg_id_valid(id))
 		return ASTER_EINVAL;
@@ -1029,10 +1061,20 @@ int aster_app_mgr_uninstall_ex(const char *id, bool purge_data, uint32_t generat
 	char owner[64];
 	strcpy(owner, id);
 	int r = !strcmp(pending_install.owner, owner) ? ASTER_EBUSY :
-	        app_uninstall_locked(owner, purge_data, generation);
+	        app_change_locked(owner, action, generation);
 	aster_app_mgr_files_unlock();
 	aster_power_activity_end();
 	return r;
+}
+
+int aster_app_mgr_clear_data(const char *id, uint32_t generation)
+{
+	return manage_app(id, CLEAR_DATA_ONLY, generation);
+}
+
+int aster_app_mgr_uninstall_ex(const char *id, bool purge_data, uint32_t generation)
+{
+	return manage_app(id, purge_data ? UNINSTALL_PURGE : UNINSTALL_ONLY, generation);
 }
 
 int aster_app_mgr_uninstall(const char *id)

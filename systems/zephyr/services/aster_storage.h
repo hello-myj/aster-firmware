@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MIT
  * Storage: SD mount + ASTER directory conventions (design doc sec.74).
  *
- * /SD:/aster/apps/<id>/{data,cache,.v0,.v1,.active0,.active1}
+ * /SD:/aster/apps/<id>/{data,cache,kv,.v0,.v1,.active0,.active1}
  * Legacy flat code/assets are still readable. See docs/package-installation.md.
  * /SD:/aster/install/   (drop directory for .ast files)
- * /SD:/aster/system/kv  (per-app kv files: <id>.<key>)
+ * /SD:/aster/system/kv  (system settings and unclaimed old flat keys)
  */
 #ifndef ASTER_STORAGE_H
 #define ASTER_STORAGE_H
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <errno.h>
+#include <aster/error.h>
 #include <zephyr/fs/fs.h>
 
 #define ASTER_SD_ROOT     "/SD:"
@@ -21,6 +23,26 @@
 #define ASTER_KV_DIR      "/SD:/aster/system/kv"
 #define ASTER_MUSIC_DIR   "/SD:/music"
 #define ASTER_FONTS_DIR   "/SD:/aster/fonts"
+
+/* Guest-facing storage results. Keep missing paths, end-of-directory,
+ * and failed media distinct on both backends. */
+static inline int aster_fs_result(int r)
+{
+	if (r >= 0)
+		return r;
+	switch (r) {
+	case -ENOENT: return ASTER_ENOENT;
+	case -EEXIST: return ASTER_EEXIST;
+	case -ENOMEM: return ASTER_ENOMEM;
+	case -ENOSPC: return ASTER_ENOSPC;
+	case -ENAMETOOLONG:
+	case -EINVAL: return ASTER_EINVAL;
+	case -EBADF: return ASTER_EBADF;
+	case -EPERM:
+	case -EACCES: return ASTER_EPERM;
+	default: return ASTER_EIO;
+	}
+}
 
 int  aster_storage_init(void);      /* mount FAT, create dirs */
 bool aster_storage_mounted(void);

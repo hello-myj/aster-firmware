@@ -3,6 +3,9 @@
 #include "aster_storage.h"
 #include "aster_perms.h"
 #include "aster_app_mgr.h"
+#include "aster_kv.h"
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -62,5 +65,34 @@ int main(int argc, char **argv)
             return 12;
     }
     puts("PASS installed WASM file -> IPC -> IME request -> reply, reject-init cancellation");
+    /* Re-enter through the exact installed slot after clearing private data.
+     * The upgraded program starts a file handoff, unlike the original guest. */
+    if (!aster_app_mgr_find_snapshot("test.services", &rec) || rec.code_slot != 1 ||
+        aster_app_kv_set(rec.id, "saved", "old", 3))
+        return 13;
+    before = rec.generation;
+    if (aster_app_mgr_clear_data(rec.id, before) ||
+        fs_stat("/SD:/aster/apps/test.services/data/value", &st) != -ENOENT ||
+        aster_app_kv_get(rec.id, "saved", NULL, 0, NULL) != -ENOENT ||
+        aster_app_mgr_count() != 2 || !aster_app_mgr_find_snapshot("test.services", &rec) ||
+        rec.code_slot != 1 || rec.generation != before)
+        return 14;
+    aster_idf_clear_stop();
+    const char *volume = getenv("ASTER_TEST_SD_ROOT");
+    char dir[128], installed[512];
+    if (!volume || aster_storage_app_code_dir(dir, sizeof(dir), rec.id) ||
+        strncmp(dir, "/SD:/", 5))
+        return 15;
+    int n = snprintf(installed, sizeof(installed), "%s%s/app.wasm", volume, dir + 4);
+    if (n < 0 || n >= (int)sizeof(installed))
+        return 16;
+    request = (aster_launch_transfer_t){.id = "test.services", .generation = before};
+    aster_app_mgr_set_state(rec.id, ASTER_APP_STATE_RUNNING, 0);
+    int result = aster_idf_run_installed(installed, &request, rec.perm_mask);
+    aster_app_mgr_set_state(rec.id, ASTER_APP_STATE_STOPPED, 0);
+    if (result || !aster_idf_take_handoff(&request) || strcmp(request.id, "test.next") ||
+        request.message.kind != ASTER_LAUNCH_FILE || aster_app_kv_set(rec.id, "saved", "new", 3))
+        return 17;
+    puts("PASS clear private data, keep code and relaunch installed WASM");
     return 0;
 }

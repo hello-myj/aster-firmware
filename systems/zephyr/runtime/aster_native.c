@@ -2303,7 +2303,7 @@ static int32_t n_fs_open(wasm_exec_env_t env, uint32_t path_off, uint32_t path_l
 	int err = fs_open(f, real, zflags);
 	if (err) {
 		k_free(f);
-		return err == -ENOENT ? ASTER_ENOENT : ASTER_EIO;
+		return aster_fs_result(err);
 	}
 	ctx->files[slot].f = f;
 	ctx->files[slot].used = true;
@@ -2331,7 +2331,7 @@ static int32_t n_fs_read(wasm_exec_env_t env, uint32_t h, uint32_t dst_off, uint
 	/* dst lives in wasm linear memory (external RAM): must bounce for
 	 * SDMMC DMA when that region is not DMA-capable on this platform */
 	int r = aster_fs_read_safe(ctx->files[i].f, dst, len);
-	return r < 0 ? ASTER_EIO : r;
+	return aster_fs_result(r);
 }
 
 static int32_t n_fs_write(wasm_exec_env_t env, uint32_t h, uint32_t src_off, uint32_t len)
@@ -2352,7 +2352,7 @@ static int32_t n_fs_write(wasm_exec_env_t env, uint32_t h, uint32_t src_off, uin
 		return ASTER_EINVAL;
 	}
 	int r = aster_fs_write_safe(ctx->files[i].f, src, len);
-	return r < 0 ? ASTER_EIO : r;
+	return aster_fs_result(r);
 }
 
 static int32_t n_fs_seek(wasm_exec_env_t env, uint32_t h, int32_t ofs, uint32_t whence)
@@ -2375,18 +2375,18 @@ static int32_t n_fs_seek(wasm_exec_env_t env, uint32_t h, int32_t ofs, uint32_t 
 		w = FS_SEEK_END;
 	}
 	int r = fs_seek(ctx->files[i].f, ofs, w);
-	return r < 0 ? ASTER_EIO : r;
+	return aster_fs_result(r);
 }
 
 static int32_t close_file(aster_app_ctx_t *ctx, int i)
 {
-	if (ctx->files[i].used) {
-		fs_close(ctx->files[i].f);
-		k_free(ctx->files[i].f);
-		ctx->files[i].f = NULL;
-		ctx->files[i].used = false;
-	}
-	return ASTER_OK;
+	if (!ctx->files[i].used)
+		return ASTER_EBADF;
+	int err = fs_close(ctx->files[i].f);
+	k_free(ctx->files[i].f);
+	ctx->files[i].f = NULL;
+	ctx->files[i].used = false;
+	return aster_fs_result(err);
 }
 
 static int32_t n_fs_close(wasm_exec_env_t env, uint32_t h)
@@ -2425,7 +2425,7 @@ static int32_t n_fs_mkdir(wasm_exec_env_t env, uint32_t path_off, uint32_t path_
 		return ASTER_EPERM;
 	}
 	int err = aster_storage_mkdir_p(real);
-	return err ? ASTER_EIO : ASTER_OK;
+	return aster_fs_result(err);
 }
 
 static int32_t n_fs_unlink(wasm_exec_env_t env, uint32_t path_off, uint32_t path_len)
@@ -2448,7 +2448,7 @@ static int32_t n_fs_unlink(wasm_exec_env_t env, uint32_t path_off, uint32_t path
 		return ASTER_EPERM;
 	}
 	int err = fs_unlink(real);
-	return err == -ENOENT ? ASTER_ENOENT : (err ? ASTER_EIO : ASTER_OK);
+	return aster_fs_result(err);
 }
 
 static int32_t n_fs_stat(wasm_exec_env_t env, uint32_t path_off, uint32_t path_len, uint32_t st_off,
@@ -2473,7 +2473,7 @@ static int32_t n_fs_stat(wasm_exec_env_t env, uint32_t path_off, uint32_t path_l
 	struct fs_dirent ent;
 	int err = fs_stat(real, &ent);
 	if (err) {
-		return ASTER_ENOENT;
+		return aster_fs_result(err);
 	}
 	aster_stat_t st = {
 	        .size = sizeof(st),
@@ -2498,12 +2498,18 @@ static int32_t n_fs_stat(wasm_exec_env_t env, uint32_t path_off, uint32_t path_l
  * left a slot marked used with f == NULL, and a forged ASTER_HTYPE_FILE
  * handle for that index fed NULL to fs_close()/fs_seek().
  */
+struct app_dir_cursor {
+	struct fs_dir_t dir;
+	struct fs_dirent entry;
+	bool pending;
+};
+
 static struct {
 	aster_app_ctx_t *owner; /* NULL = free */
-	struct fs_dir_t *d;
+	struct app_dir_cursor *d;
 } dir_slots[ASTER_FILE_MAX];
 
-static int dir_slot_alloc(aster_app_ctx_t *ctx, struct fs_dir_t *d)
+static int dir_slot_alloc(aster_app_ctx_t *ctx, struct app_dir_cursor *d)
 {
 	for (int i = 0; i < ASTER_FILE_MAX; i++) {
 		if (!dir_slots[i].owner) {
@@ -2515,22 +2521,24 @@ static int dir_slot_alloc(aster_app_ctx_t *ctx, struct fs_dir_t *d)
 	return -1;
 }
 
-static void dir_slot_clear(int slot)
+static int dir_slot_clear(int slot)
 {
 	if (slot < 0 || slot >= ASTER_FILE_MAX) {
-		return;
+		return ASTER_EBADF;
 	}
+	int err = 0;
 	if (dir_slots[slot].d) {
-		fs_closedir(dir_slots[slot].d);
+		err = fs_closedir(&dir_slots[slot].d->dir);
 		k_free(dir_slots[slot].d);
 	}
 	dir_slots[slot].owner = NULL;
 	dir_slots[slot].d = NULL;
+	return aster_fs_result(err);
 }
 
 /* Resolve guest handle `h` to the cursor `ctx` opened, NULL if the handle is
  * not a dir cursor of this context. */
-static struct fs_dir_t *dir_slot_get(aster_app_ctx_t *ctx, uint32_t h)
+static struct app_dir_cursor *dir_slot_get(aster_app_ctx_t *ctx, uint32_t h)
 {
 	int slot = handle_index(h, ASTER_HTYPE_DIR, ASTER_FILE_MAX);
 
@@ -2558,22 +2566,25 @@ static int32_t n_fs_opendir(wasm_exec_env_t env, uint32_t path_off, uint32_t pat
 	if (sandbox_map(ctx, apath, real, sizeof(real)) != 0) {
 		return ASTER_EPERM;
 	}
-	struct fs_dir_t *d = k_malloc(sizeof(*d));
+	struct app_dir_cursor *d = k_malloc(sizeof(*d));
 	if (!d) {
 		return ASTER_ENOMEM;
 	}
-	fs_dir_t_init(d);
-	if (fs_opendir(d, real) != 0) {
+	d->pending = false;
+	fs_dir_t_init(&d->dir);
+	int err = fs_opendir(&d->dir, real);
+	if (err) {
 		k_free(d);
-		return ASTER_ENOENT;
+		return aster_fs_result(err);
 	}
 	int slot = dir_slot_alloc(ctx, d);
 	if (slot < 0) {
-		fs_closedir(d);
+		fs_closedir(&d->dir);
 		k_free(d);
 		return ASTER_ENOMEM;
 	}
-	*out = ASTER_HTYPE_DIR | (uint32_t)(slot + 1);
+	uint32_t handle = ASTER_HTYPE_DIR | (uint32_t)(slot + 1);
+	memcpy(out, &handle, sizeof(handle));
 	return ASTER_OK;
 }
 
@@ -2581,39 +2592,37 @@ static int32_t n_fs_dir_next(wasm_exec_env_t env, uint32_t h, uint32_t name_off,
                              uint32_t is_dir_off)
 {
 	aster_app_ctx_t *ctx = ctx_of(env);
-	struct fs_dir_t *d = dir_slot_get(ctx, h);
-	char *name = (char *)buf(env, name_off, name_max);
-	if (!d || !name) {
+	struct app_dir_cursor *d = dir_slot_get(ctx, h);
+	if (!d)
 		return ASTER_EBADF;
-	}
-	if (!aster_ctx_perm(ctx, ASTER_PERM_FS)) {
+	if (!aster_ctx_perm(ctx, ASTER_PERM_FS))
 		return ASTER_EPERM;
+	char *name = (char *)buf(env, name_off, name_max);
+	uint8_t *flag = is_dir_off ? buf(env, is_dir_off, sizeof(uint32_t)) : NULL;
+	if (!name_max || !name || (is_dir_off && !flag))
+		return ASTER_EINVAL;
+	struct fs_dirent *entry = &d->entry;
+	/* A short caller buffer must not consume the entry or look like EOF. */
+	while (!d->pending) {
+		int err = fs_readdir(&d->dir, entry);
+		if (err)
+			return aster_fs_result(err);
+		if (!entry->name[0])
+			return 0;
+		if (strcmp(entry->name, ".") && strcmp(entry->name, "..") &&
+		    aster_fs_name_valid(entry->name))
+			d->pending = true;
 	}
-	struct fs_dirent ent;
-	for (;;) {
-		int err = fs_readdir(d, &ent);
-
-		if (err || ent.name[0] == 0) {
-			return 0; /* end */
-		}
-		if (aster_fs_name_valid(ent.name)) {
-			break;
-		}
-		/* Not a name -- skip it (see aster_fs_name_valid). */
+	size_t len = strlen(entry->name);
+	if (len >= name_max)
+		return ASTER_EMSGSIZE;
+	memcpy(name, entry->name, len + 1);
+	if (flag) {
+		uint32_t directory = entry->type == FS_DIR_ENTRY_DIR;
+		memcpy(flag, &directory, sizeof(directory));
 	}
-	uint32_t nl = (uint32_t)strlen(ent.name);
-	if (nl >= name_max) {
-		nl = name_max - 1;
-	}
-	memcpy(name, ent.name, nl);
-	name[nl] = 0;
-	if (is_dir_off) {
-		uint32_t *id = (uint32_t *)buf(env, is_dir_off, 4);
-		if (id) {
-			*id = ent.type == FS_DIR_ENTRY_DIR ? 1 : 0;
-		}
-	}
-	return (int32_t)nl;
+	d->pending = false;
+	return (int32_t)len;
 }
 
 static int32_t n_fs_closedir(wasm_exec_env_t env, uint32_t h)
@@ -2626,8 +2635,7 @@ static int32_t n_fs_closedir(wasm_exec_env_t env, uint32_t h)
 	if (!aster_ctx_perm(ctx, ASTER_PERM_FS)) {
 		return ASTER_EPERM;
 	}
-	dir_slot_clear(slot);
-	return ASTER_OK;
+	return dir_slot_clear(slot);
 }
 
 /* ============ img (ABI 1.14, permission "fs") ============
@@ -2796,18 +2804,6 @@ static bool kv_key(wasm_exec_env_t env, uint32_t off, uint32_t len, char *key)
 	       app_str(env, off, len, key, ASTER_APP_KV_KEY_MAX + 1) >= 0 && !memchr(key, 0, len);
 }
 
-static int32_t kv_result(int err)
-{
-	switch (err) {
-	case 0: return ASTER_OK;
-	case -EINVAL: return ASTER_EINVAL;
-	case -ENOENT: return ASTER_ENOENT;
-	case -ENOMEM: return ASTER_ENOMEM;
-	case -ENOSPC: return ASTER_ENOSPC;
-	default: return ASTER_EIO;
-	}
-}
-
 static int32_t n_kv_set(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len, uint32_t val_off,
                         uint32_t val_len)
 {
@@ -2823,7 +2819,7 @@ static int32_t n_kv_set(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len,
 	if (!kv_key(env, key_off, key_len, key) || (val_len && !val)) {
 		return ASTER_EINVAL;
 	}
-	return kv_result(aster_app_kv_set(ctx->id, key, val, val_len));
+	return aster_fs_result(aster_app_kv_set(ctx->id, key, val, val_len));
 }
 
 static int32_t n_kv_get(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len, uint32_t dst_off,
@@ -2843,7 +2839,7 @@ static int32_t n_kv_get(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len,
 	}
 	size_t out = 0;
 	int err = aster_app_kv_get(ctx->id, key, dst, dst_max, &out);
-	return err ? kv_result(err) : (int32_t)out;
+	return err ? aster_fs_result(err) : (int32_t)out;
 }
 
 static int32_t n_kv_delete(wasm_exec_env_t env, uint32_t key_off, uint32_t key_len)
@@ -2859,7 +2855,7 @@ static int32_t n_kv_delete(wasm_exec_env_t env, uint32_t key_off, uint32_t key_l
 	if (!kv_key(env, key_off, key_len, key)) {
 		return ASTER_EINVAL;
 	}
-	return kv_result(aster_app_kv_delete(ctx->id, key));
+	return aster_fs_result(aster_app_kv_delete(ctx->id, key));
 }
 
 /* ============ appmgr (ABI 1.2, permission "appmgr") ============ */

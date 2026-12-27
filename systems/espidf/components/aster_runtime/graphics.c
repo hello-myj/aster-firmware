@@ -66,6 +66,127 @@ static struct {
     bool scale_fit, bars_current;
 } surface;
 
+#ifdef ESP_PLATFORM
+/* Single UI/VM owner. Reuse the quick panel's byte-order conversion buffer
+ * for a deferred restore. A display rejection must not leave the caller's
+ * snapshot or a guest buffer borrowed across ticks. */
+static struct {
+    uint8_t *pixels;
+    int64_t due_us;
+    unsigned delay_ms;
+    bool panel_order;
+} glass;
+
+void aster_idf_discard_glass(void)
+{
+    if (glass.pixels)
+        aster_psram_free(glass.pixels);
+    memset(&glass, 0, sizeof(glass));
+}
+
+static bool reserve_glass(void)
+{
+    if (!glass.pixels)
+        glass.pixels = aster_psram_alloc((size_t)io.width * io.height * 2);
+    return glass.pixels != NULL;
+}
+
+/* The snapshot API uses panel byte order, whereas app writes and the IDF
+ * driver use native RGB565. Swapping in place also supports a fresh exit
+ * dialog opened while the previous close is waiting for a writable page. */
+static void swap_glass(const uint8_t *src, uint32_t pitch)
+{
+    uint8_t *dst = glass.pixels;
+    for (uint32_t row = 0; row < io.height; row++)
+        for (uint32_t col = 0; col < io.width; col++) {
+            const uint8_t *p = src + ((size_t)row * pitch + col) * 2;
+            uint8_t hi = p[0], lo = p[1];
+            *dst++ = lo;
+            *dst++ = hi;
+        }
+}
+
+static void native_glass(void)
+{
+    if (glass.panel_order) {
+        swap_glass(glass.pixels, io.width);
+        glass.panel_order = false;
+    }
+}
+
+bool aster_plat_display_glass_frame(const uint8_t **data, uint32_t *w, uint32_t *h, uint32_t *pitch)
+{
+    if (!io.present)
+        return false;
+    if (glass.delay_ms) {
+        if (!glass.panel_order)
+            swap_glass(glass.pixels, io.width);
+    } else {
+        const uint8_t *pixels = aster_idf_capture();
+        if (!pixels || !reserve_glass())
+            return false;
+        swap_glass(pixels, io.width);
+    }
+    glass.panel_order = true;
+    *data = glass.pixels;
+    *w = *pitch = io.width;
+    *h = io.height;
+    return true;
+}
+
+static int submit_glass(void)
+{
+    native_glass();
+    int rc = aster_idf_present_ui(glass.pixels, 0, 0, io.width, io.height, true);
+    if (!rc) {
+        glass.delay_ms = 0;
+    } else {
+        /* One bounded attempt per due tick. Even if scanout stops, the VM
+         * continues servicing power, permissions, input and stop requests. */
+        glass.delay_ms = !glass.delay_ms ? 20 : glass.delay_ms < 160 ? glass.delay_ms * 2 : 320;
+        glass.due_us = esp_timer_get_time() + glass.delay_ms * 1000;
+    }
+    return rc;
+}
+
+int aster_idf_restore_glass(const uint8_t *data, uint32_t pitch)
+{
+    if (!io.present || !data || pitch < io.width)
+        return ASTER_EINVAL;
+    if (!reserve_glass())
+        return ASTER_ENOMEM;
+    swap_glass(data, pitch);
+    glass.panel_order = false;
+    glass.delay_ms = 0;
+    return submit_glass();
+}
+
+void aster_idf_retry_restore(void)
+{
+    if (glass.delay_ms && !aster_idf_app_glass_frozen() && esp_timer_get_time() >= glass.due_us)
+        (void)submit_glass();
+}
+#endif
+
+static int present_app_pixels(const uint8_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                              uint32_t pitch)
+{
+#ifdef ESP_PLATFORM
+    if (glass.delay_ms) {
+        /* Merge every newer write before retrying. A partial update must
+         * not land over the stale sheet, or be overwritten by an old retry. */
+        if (!aster_idf_app_glass_frozen()) {
+            native_glass();
+            for (uint32_t row = 0; row < h; ++row)
+                memcpy(glass.pixels + ((size_t)(y + row) * io.width + x) * 2,
+                       p + (size_t)row * pitch * 2, (size_t)w * 2);
+        }
+        return 0;
+    }
+#endif
+    return io.present(p, x, y, w, h, pitch);
+}
+
 static int guest_present(const uint8_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                          uint32_t pitch)
 {
@@ -76,7 +197,7 @@ static int guest_present(const uint8_t *p, uint32_t x, uint32_t y, uint32_t w, u
 #if CONFIG_ASTER_APP_PROFILE
     uint64_t start = esp_timer_get_time();
 #endif
-    int rc = io.present(p, x, y, w, h, pitch);
+    int rc = present_app_pixels(p, x, y, w, h, pitch);
     surface.bars_current = !rc && surface.scale_fit;
 #if CONFIG_ASTER_APP_PROFILE
     if (!rc)
@@ -155,6 +276,9 @@ void aster_idf_graphics_reset_touch(void)
 
 void aster_idf_set_io(const aster_idf_io_t *value)
 {
+#ifdef ESP_PLATFORM
+    aster_idf_discard_glass();
+#endif
     surface.bars_current = false;
     io = value ? *value : (aster_idf_io_t){0};
     /* The display, its touch coordinates and capture share the same limits.
@@ -671,6 +795,7 @@ static int32_t touch(wasm_exec_env_t env, uint32_t off, uint32_t max)
 void aster_idf_graphics_cleanup(void)
 {
 #ifdef ESP_PLATFORM
+    aster_idf_discard_glass();
     aster_frame_release_cache(&frame, aster_psram_free);
 #endif
     /* VM teardown reclaims all guest memory. Never enter guest free()
@@ -711,7 +836,7 @@ int aster_plat_display_write_at(const uint8_t *p, uint32_t x, uint32_t y, uint32
         return ASTER_EINVAL;
     /* System UI, snapshot restore and image-decoder writes can touch the bars. */
     surface.bars_current = false;
-    return io.present(p, x, y, w, h, pitch) == 0 ? 0 : ASTER_EIO;
+    return present_app_pixels(p, x, y, w, h, pitch) == 0 ? 0 : ASTER_EIO;
 }
 
 int aster_idf_present_ui(const uint8_t *canvas, uint32_t x, uint32_t y,

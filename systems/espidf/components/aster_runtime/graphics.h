@@ -4,6 +4,10 @@
 #include <wasm_export.h>
 #include "aster_idf_runtime.h"
 void aster_idf_graphics_cleanup(void);
+/* Owned by the UI/VM worker. No guest-visible operations. */
+int aster_idf_restore_glass(const uint8_t *data, uint32_t pitch);
+void aster_idf_retry_restore(void);
+void aster_idf_discard_glass(void);
 bool aster_idf_touch_event(aster_event_t *event);
 bool aster_idf_app_touch_event(aster_event_t *event, bool *injected);
 int aster_idf_touch_command(int argc, char **argv);

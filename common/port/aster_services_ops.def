@@ -7,6 +7,7 @@ ASTER_SERVICE_OP(bool, app_find, (const char *id,aster_service_app_t *out), (id,
 ASTER_SERVICE_OP(int, app_start, (const char *id), (id), status)
 ASTER_SERVICE_OP(int, app_queue_install, (const char *owner,const char *package,const char *resources), (owner,package,resources), status)
 ASTER_SERVICE_OP(int, app_uninstall, (const char *id,bool purge_data,uint32_t generation), (id,purge_data,generation), status)
+ASTER_SERVICE_OP(int, app_clear_data, (const char *id,uint32_t generation), (id,generation), status)
 ASTER_SERVICE_OP(void, registry_callback, (void (*callback)(void)), (callback), void)
 ASTER_SERVICE_OP(void, files_lock, (void), (), void)
 ASTER_SERVICE_OP(void, files_unlock, (void), (), void)

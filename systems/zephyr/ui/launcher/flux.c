@@ -77,6 +77,8 @@ enum {
     ACT_UNINSTALL,
     ACT_ASK_PURGE,
     ACT_PURGE,
+    ACT_ASK_CLEAR,
+    ACT_CLEAR,
     ACT_TIMEOUT,
     ACT_SCREEN_OFF,
     ACT_BT,
@@ -1578,7 +1580,7 @@ static void open_current(void)
     }
 }
 
-static void removal_prompt(bool purge)
+static void removal_prompt(int decision)
 {
     if (modal)
         lv_obj_delete(modal);
@@ -1586,25 +1588,31 @@ static void removal_prompt(bool purge)
     lv_obj_set_style_bg_opa(modal, LV_OPA_70, 0);
     lv_obj_add_flag(modal, LV_OBJ_FLAG_CLICKABLE);
     const aster_ui_metrics_t m = aster_ui_metrics(view_w, view_h);
-    lv_obj_t *card = aster_ui_confirm_card(modal, view_w, view_h, !purge,
-        purge ? "卸载并清除数据？" : "卸载应用", remove_name,
-        purge ? "将删除存档、设置和缓存，无法撤销。共享文件保留。"
-              : "保留存档和设置，重装后可继续使用。",
-        0x242a20, FG, DIM, ACCENT);
+    const bool choose = decision == ACT_NONE;
+    const bool clear = decision == ACT_CLEAR;
+    const char *title = choose ? "管理应用" : clear ? "仅清除数据？" : "卸载并清除数据？";
+    const char *message = choose ? "仅卸载保留存档和设置。共享文件不变。"
+                          : clear ? "应用保留。存档、设置和缓存将永久删除。"
+                                  : "应用、存档、设置和缓存将永久删除。";
+    lv_obj_t *card = aster_ui_confirm_card(modal, view_w, view_h, choose, title,
+                                           remove_name, message, 0x242a20, FG, DIM, ACCENT);
     lv_obj_update_layout(card);
     const aster_ui_rect_t left = aster_ui_confirm_action(card, &m, false);
-    if (!purge) {
-        aster_ui_rect_t more = left;
-        more.w = lv_obj_get_width(card) - 2 * m.margin;
-        more.y -= m.tap + m.gap;
-        aster_ui_action_button(card, more, &m, "同时清除数据…",
-                              0x343e2b, 0x526140, FG, clicked, (void *)(intptr_t)ACT_ASK_PURGE);
+    const aster_ui_rect_t right = aster_ui_confirm_action(card, &m, true);
+    if (choose) {
+        aster_ui_rect_t a = left, b = right;
+        a.y -= m.tap + m.gap;
+        b.y -= m.tap + m.gap;
+        aster_ui_action_button(card, a, &m, "清除数据…", 0x343e2b, 0x526140, FG,
+                              clicked, (void *)(intptr_t)ACT_ASK_CLEAR);
+        aster_ui_action_button(card, b, &m, "卸载并清除", 0x343e2b, 0x526140, FG,
+                              clicked, (void *)(intptr_t)ACT_ASK_PURGE);
     }
     aster_ui_action_button(card, left, &m, "取消",
                           0x343e2b, 0x526140, FG, clicked, (void *)(intptr_t)ACT_CANCEL);
-    aster_ui_action_button(card, aster_ui_confirm_action(card, &m, true), &m,
-                          purge ? "确认清除" : "卸载", 0x5d3933, 0x714840, FG, clicked,
-                          (void *)(intptr_t)(purge ? ACT_PURGE : ACT_UNINSTALL));
+    aster_ui_action_button(card, right, &m, choose ? "仅卸载" : clear ? "确认清除" : "确认卸载",
+                          0x5d3933, 0x714840, FG, clicked,
+                          (void *)(intptr_t)(choose ? ACT_UNINSTALL : decision));
 }
 
 static void removal(void)
@@ -1620,7 +1628,7 @@ static void removal(void)
     snprintf(remove_id, sizeof(remove_id), "%s", app.id);
     snprintf(remove_name, sizeof(remove_name), "%s", app.name);
     remove_generation = app.generation;
-    removal_prompt(false);
+    removal_prompt(ACT_NONE);
     aster_service_logf(3, "flux: uninstall prompt %s", remove_id);
 }
 
@@ -2292,14 +2300,22 @@ void aster_launcher_pump_idle(void)
     } else if (a == ACT_CANCEL && modal) {
         lv_obj_delete(modal);
         modal = NULL;
-    } else if (a == ACT_ASK_PURGE && modal) {
-        removal_prompt(true);
-    } else if ((a == ACT_UNINSTALL || a == ACT_PURGE) && modal) {
+    } else if ((a == ACT_ASK_CLEAR || a == ACT_ASK_PURGE) && modal) {
+        removal_prompt(a == ACT_ASK_CLEAR ? ACT_CLEAR : ACT_PURGE);
+    } else if ((a == ACT_UNINSTALL || a == ACT_PURGE || a == ACT_CLEAR) && modal) {
         lv_obj_delete(modal);
         modal = NULL;
-        int err = aster_service_app_uninstall(remove_id, a == ACT_PURGE, remove_generation);
-        aster_service_logf(3, "flux: uninstall %s -> %d", remove_id, err);
-        if (err) {
+        const bool keep_app = a == ACT_CLEAR;
+        int err = keep_app ? aster_service_app_clear_data(remove_id, remove_generation)
+                           : aster_service_app_uninstall(remove_id, a == ACT_PURGE, remove_generation);
+        aster_service_logf(3, "flux: %s %s -> %d", keep_app ? "clear-data" : "uninstall", remove_id, err);
+        if (keep_app) {
+            pending_notice = !err ? "已清除数据，应用保留"
+                             : err == ASTER_EAGAIN ? "正在清除数据"
+                             : err == ASTER_ESTATE ? "应用已变更，请重试"
+                             : err == ASTER_EBUSY ? "应用忙，请稍后重试"
+                             : "清除未完成，请重试";
+        } else if (err) {
             aster_service_app_t record;
             if (err == ASTER_ESTATE)
                 pending_notice = "应用已变更，请重试";

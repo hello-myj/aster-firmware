@@ -52,6 +52,10 @@ class RuntimePermissions(unittest.TestCase):
     assert(RUN("aster app permissions alpha", true) == ASTER_EPERM);
     assert(RUN("aster app grant alpha pcm", true) < 0);
     assert(RUN("aster app revoke alpha net", true) < 0);
+    assert(RUN("aster app clear-data alpha", true) == ASTER_EPERM);
+    assert(RUN("aster app uninstall alpha", true) == ASTER_EPERM);
+    /* The guest dispatcher rejects a fifth token before permission dispatch. */
+    assert(RUN("aster app uninstall alpha --purge-data", true) == ASTER_EINVAL);
 '''
         includes = ['contract/include', 'common/graphics', 'common/port', 'systems/zephyr/services']
         with tempfile.TemporaryDirectory() as temp:

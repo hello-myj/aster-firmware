@@ -425,6 +425,7 @@ static void app_tick(void)
 {
     aster_ui_fonts_advance();
     aster_qpanel_tick();
+    aster_idf_retry_restore();
     if (aster_qpanel_is_open())
         aster_ui_lvgl_pump();
 #ifndef ASTER_IDF_HOST_TEST
@@ -486,6 +487,7 @@ void aster_idf_ui_after_app(int result)
 {
     app_active = false;
     aster_qpanel_on_app_stop();
+    aster_idf_discard_glass();
     reset_app_touch();
     aster_launcher_app_finished(result);
 }

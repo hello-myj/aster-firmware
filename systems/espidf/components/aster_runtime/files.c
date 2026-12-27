@@ -32,32 +32,6 @@ static void *guest(wasm_exec_env_t env, uint32_t off, uint32_t len)
     return wasm_runtime_addr_app_to_native(inst, off);
 }
 
-static int error(int r)
-{
-    if (r >= 0)
-        return r;
-    switch (-r) {
-    case ENOENT:
-        return ASTER_ENOENT;
-    case EEXIST:
-        return ASTER_EEXIST;
-    case ENOMEM:
-        return ASTER_ENOMEM;
-    case ENOSPC:
-        return ASTER_ENOSPC;
-    case EINVAL:
-    case ENAMETOOLONG:
-        return ASTER_EINVAL;
-    case EBADF:
-        return ASTER_EBADF;
-    case EPERM:
-    case EACCES:
-        return ASTER_EPERM;
-    default:
-        return ASTER_EIO;
-    }
-}
-
 static int string(wasm_exec_env_t env, uint32_t off, uint32_t len, char *out, size_t cap)
 {
     if (len == UINT32_MAX) {
@@ -110,7 +84,7 @@ static int resolve_path(wasm_exec_env_t env, uint32_t off, uint32_t len, bool wr
     if (required)
         *required = need;
     r = aster_storage_sandbox(out, 256, aster_idf_app_identity(), path, need);
-    return error(r);
+    return aster_fs_result(r);
 }
 
 int aster_idf_resolve_path(wasm_exec_env_t env, uint32_t off, uint32_t len, bool write,
@@ -202,7 +176,7 @@ static int32_t open_file(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32
         }
     }
     if (r)
-        return error(r);
+        return aster_fs_result(r);
     uint32_t h = handle(false);
     files[index].handle = h;
     files[index].required = required;
@@ -224,7 +198,7 @@ static int32_t read_file(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_t
     void *p = guest(env, off, len);
     if (!p || len > INT_MAX)
         return ASTER_EINVAL;
-    return error(aster_fs_read_safe(&files[i].file, p, len));
+    return aster_fs_result(aster_fs_read_safe(&files[i].file, p, len));
 }
 
 static int32_t write_file(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_t len)
@@ -239,7 +213,7 @@ static int32_t write_file(wasm_exec_env_t env, uint32_t h, uint32_t off, uint32_
     void *p = guest(env, off, len);
     if (!p || len > INT_MAX)
         return ASTER_EINVAL;
-    return error(aster_fs_write_safe(&files[i].file, p, len));
+    return aster_fs_result(aster_fs_write_safe(&files[i].file, p, len));
 }
 
 static int32_t seek_file(wasm_exec_env_t env, uint32_t h, int32_t off, uint32_t whence)
@@ -252,7 +226,7 @@ static int32_t seek_file(wasm_exec_env_t env, uint32_t h, int32_t off, uint32_t 
         return ASTER_EPERM;
     if (whence > 2)
         return ASTER_EINVAL;
-    return error(fs_seek(&files[i].file, off, whence));
+    return aster_fs_result(fs_seek(&files[i].file, off, whence));
 }
 
 static int32_t close_file(wasm_exec_env_t env, uint32_t h)
@@ -263,21 +237,21 @@ static int32_t close_file(wasm_exec_env_t env, uint32_t h)
         return ASTER_EBADF;
     int r = fs_close(&files[i].file);
     files[i].handle = 0;
-    return error(r);
+    return aster_fs_result(r);
 }
 
 static int32_t make_dir(wasm_exec_env_t env, uint32_t off, uint32_t len)
 {
     char path[256];
     int r = aster_idf_resolve_path(env, off, len, true, path);
-    return r ? r : error(fs_mkdir(path));
+    return r ? r : aster_fs_result(fs_mkdir(path));
 }
 
 static int32_t unlink_file(wasm_exec_env_t env, uint32_t off, uint32_t len)
 {
     char path[256];
     int r = aster_idf_resolve_path(env, off, len, true, path);
-    return r ? r : error(fs_unlink(path));
+    return r ? r : aster_fs_result(fs_unlink(path));
 }
 
 static int32_t stat_file(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t out,
@@ -292,7 +266,7 @@ static int32_t stat_file(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32
     struct fs_dirent st;
     r = fs_stat(path, &st);
     if (r)
-        return error(r);
+        return aster_fs_result(r);
     aster_stat_t value = {.size = sizeof(value),
                           .version = 1,
                           .filesize = st.size,
@@ -321,7 +295,7 @@ static int32_t open_dir(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_
     fs_dir_t_init(&dirs[i].dir);
     r = fs_opendir(&dirs[i].dir, path);
     if (r)
-        return error(r);
+        return aster_fs_result(r);
     uint32_t h = handle(true);
     dirs[i].handle = h;
     dirs[i].required = required;
@@ -344,7 +318,7 @@ static int32_t next_dir(wasm_exec_env_t env, uint32_t h, uint32_t out, uint32_t 
     while (!dirs[i].pending) {
         int r = fs_readdir(&dirs[i].dir, entry);
         if (r)
-            return error(r);
+            return aster_fs_result(r);
         if (!entry->name[0])
             return 0;
         if (!strcmp(entry->name, ".") || !strcmp(entry->name, "..") ||
@@ -370,7 +344,7 @@ static int32_t close_dir(wasm_exec_env_t env, uint32_t h)
         return ASTER_EBADF;
     int r = fs_closedir(&dirs[i].dir);
     dirs[i].handle = 0;
-    return error(r);
+    return aster_fs_result(r);
 }
 
 static int key(wasm_exec_env_t env, uint32_t off, uint32_t len, char out[ASTER_APP_KV_KEY_MAX + 1])
@@ -390,7 +364,7 @@ static int32_t kv_set(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t 
     void *p = size ? guest(env, value, size) : NULL;
     if (size && !p)
         return ASTER_EINVAL;
-    return error(aster_app_kv_set(aster_idf_app_identity(), k, p, size));
+    return aster_fs_result(aster_app_kv_set(aster_idf_app_identity(), k, p, size));
 }
 
 static int32_t kv_get(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t value, uint32_t cap)
@@ -404,14 +378,14 @@ static int32_t kv_get(wasm_exec_env_t env, uint32_t off, uint32_t len, uint32_t 
         return ASTER_EINVAL;
     size_t got = 0;
     r = aster_app_kv_get(aster_idf_app_identity(), k, p, cap, &got);
-    return r ? error(r) : (int)got;
+    return r ? aster_fs_result(r) : (int)got;
 }
 
 static int32_t kv_delete(wasm_exec_env_t env, uint32_t off, uint32_t len)
 {
     char k[ASTER_APP_KV_KEY_MAX + 1];
     int r = key(env, off, len, k);
-    return r ? r : error(aster_app_kv_delete(aster_idf_app_identity(), k));
+    return r ? r : aster_fs_result(aster_app_kv_delete(aster_idf_app_identity(), k));
 }
 
 #include "services.h"
