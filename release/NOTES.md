@@ -1,27 +1,24 @@
-# Aster 固件 5.0.0
+# Aster 固件 5.0.1
 
-本版采用 ABI 5.0.0。可用 [SDK 5 系列](https://github.com/hello-myj/aster-sdk/releases) 构建应用。[固件源码](https://github.com/hello-myj/aster-firmware/tree/50f552bbe34237bb7e338268ef829a016fe46a11) · [离线 SD 安装指南](https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.0/SD-OFFLINE.md) · [ABI 5 商城](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json)
+本版修复 FAKE POD S31 通过 USB 串口上传大包时偶发的长时间停顿，官方 S31 镜像同时开启 USB 读卡器。**ABI 保持 5.0.0。** 已有 ABI 5 应用和存档可以继续使用。建议配合 [SDK 5.0.3](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.3) 以获得完整的续传处理。
 
-## 选择完整镜像
+## 下载与升级
 
-| 开发板 | 固件文件 | 空白 SD 卡包 | 验证范围 |
-| --- | --- | --- | --- |
-| 鱼鹰光电 P4C5，P4 v3.x，ST7102 480×480 | `aster-firmware-5.0.0-osptek-p4-st7102.bin` | `aster-sd-5.0.0-riscv.zip` | 实机应用分区、已修复的引导器、桌面和联网商城 |
-| 立创实战派 ESP32-S3，240×320 | `aster-firmware-5.0.0-lckfb-s3.bin` | `aster-sd-5.0.0-xtensa.zip` | 实机单镜像、Wi-Fi、重启和联网商城 |
-| FAKE POD NANO PRO，ESP32-S31，460×460 | `aster-firmware-5.0.0-fakepod-s31.bin` | `aster-sd-5.0.0-riscv.zip` | 默认镜像通过编译、板型、分区与安装检查。实机另用[开启 USB 读卡器的构建](../boards/fakepod_s31/README.md#usb-读卡器) |
+| 开发板 | 整机镜像 | 空白 SD 卡包 |
+| --- | --- | --- |
+| FAKE POD NANO PRO S31，460×460 | `aster-firmware-5.0.1-fakepod-s31.bin` | `aster-sd-5.0.1-riscv.zip` |
+| 鱼鹰光电 P4C5，P4 v3.x，ST7102，480×480 | `aster-firmware-5.0.1-osptek-p4-st7102.bin` | `aster-sd-5.0.1-riscv.zip` |
+| 立创实战派 ESP32-S3，240×320 | `aster-firmware-5.0.1-lckfb-s3.bin` | `aster-sd-5.0.1-xtensa.zip` |
 
-**先核对板型和芯片修订，再保存重要数据。** 三个 BIN 均为从 `0x0` 写入的完整镜像。P4、S31 包含启动程序、分区表和初始 OTA 数据，写入会覆盖范围内的原有设置。立创 S3 采用单镜像启动。请对照 `SHA256SUMS.txt` 校验文件，保持供电稳定。相同 CPU 架构的开发板也要选各自的固件。
+**先保存重要数据，核实板型、芯片修订和实际端口。** 三个 BIN 都是从 `0x0` 写入的整机镜像，会覆盖写入范围内的设置。P4 和 S31 镜像含引导器、分区表和初始 OTA 选择数据。请按 `SHA256SUMS.txt` 核对文件。
 
-## 变化和优化
+已配置好的 ABI 5 设备可继续使用原 SD 卡，请勿覆盖应用目录。新卡可以联网初始化，或按[离线安装指南](https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.1/SD-OFFLINE.md)复制匹配的空卡包。包内提供十份字体和商城 0.3.11。从 4.x 迁移时，应用需按 ABI 5 重新编译或安装。
 
-- SDK 的 C 接口按系统、图形、存储、硬件、音视频、网络六个域调用固件。域内通过服务、操作码和句柄扩展，应用按需导入。
-- 增加 AOT 回调超时处理、退出清理和重新启动检查。增加低延迟 PCM 流式播放、重采样与混音，具体能力随板型配置而异。
-- P4C5 修正部分芯片硬启动时的供电稳定等待，保留看门狗。桌面使用独立画布和完整帧提交，处理显示超时，并复用已校验资源。应用卸载可以保留数据，也可单独清除数据。
-- 立创 S3 将联网线程栈从容易碎片化的 libc 堆移至内核堆，修复设置页首次扫描无响应。首次安全连接会异步等待校时，最长 12 秒，仍需通过时间和证书校验。
-- 独立的 ABI 5 商城使用 0.3.11。两个离线 SD 包都包含十份字体和对应架构的商城，支持空卡离线准备。OTA 与回滚仅做离线验证，本版未开放设备在线升级。
+## 改动与实测
 
-## 升级和实测
+- USB Serial/JTAG 在发送应答前偶尔短暂报告断开，旧控制台会拒绝写入。现在完整应答一次入队，并检查写入长度。如果应答没有入队，设备同步临时文件并报告可续传偏移。保留 512 字节帧、CRC32 校验和 UART 输出路径。
+- S31 采用[读卡器配置](https://github.com/hello-myj/aster-firmware/blob/firmware-v5.0.1/boards/fakepod_s31/README.md#usb-读卡器)。设备端 Type-C 插头方向决定连接串口或读卡器。切回串口前请先在电脑安全弹出。
+- 同一台 S31 使用修复版上传 5,211,612 和 12,059,408 字节的两个包，分别用时 46.59 和 106.92 秒，均一次完成。故意漏发 56 字节时，设备报告准确偏移，只补发了缺少的部分。详见[实机记录](https://github.com/hello-myj/aster-firmware/blob/firmware-v5.0.1/docs/fakepod-s31-hifi-design.zh-CN.md#usb-串口续传复核)。
+- 三个 5.0.1 整机镜像均通过构建、板型和镜像检查，两种离线包均通过主机安装、启动前检查及损坏记录拒绝测试。S31 实机使用同源的 `5.0.0-usb-serial` 构建。正式 S31 应用分区仅版本、时间和校验元数据不同。未将本次三份整机镜像重新烧录到开发板。
 
-4.x 应用需使用 ABI 5 SDK 重新编译或从新商城安装。旧设备仍使用原商城。已有卡请保留存档，避免直接覆盖应用槽。新卡可使用离线包或按屏幕提示联网初始化。
-
-P4C5 实机保留 26 个应用，六轮桌面基准测得 38.1–38.5 FPS，面板扫描约 60 Hz，未记录显示提交失败或超时。实机只更新应用分区，完整镜像的启动与分区内容另作离线核验。立创 S3 三轮 EN 重启后均自动联网并首次加载商城成功。两套离线 SD 包在主机上验证安装记录与损坏记录拒绝，未覆盖所有实体 SD 卡组合。
+[构建源码](https://github.com/hello-myj/aster-firmware/tree/ff5ec0dc49f6b699f0ef883fc8a9270b58bbbbad) · [上一版 5.0.0](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0)

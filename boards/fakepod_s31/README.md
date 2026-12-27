@@ -2,7 +2,7 @@
 
 460×460 CO5300 AMOLED、CST820 单点触摸、ESP32-S31、16 MiB Flash 和 16 MiB PSRAM。设备标识 `fakepod-s31`，应用构建目标 `riscv`。此板使用独立的 ESP-IDF 6.1 环境。资料中的 GPIO 对应 V1 接线。
 
-[固件 5.0.0](../../release/NOTES.md) 提供 `aster-firmware-5.0.0-fakepod-s31.bin`。SDK 5.0.2 可用 `aster firmware download --board fakepod-s31` 获取整机镜像。此镜像默认关闭 USB 读卡器。需要该功能时，请使用下方的[读卡器配置](#usb-读卡器)。空卡可用 [RISC-V 离线 SD 包](../../docs/offline-sd.zh-CN.md) 初始化，也可按首次开机提示联网。
+[固件 5.0.1](../../release/NOTES.md) 提供 `aster-firmware-5.0.1-fakepod-s31.bin`。SDK 5.0.3 可用 `aster firmware download --board fakepod-s31` 获取整机镜像。5.0.1 的整机镜像已开启 USB 读卡器，并包含[串口应答修复](../../docs/fakepod-s31-hifi-design.zh-CN.md#usb-串口续传复核)。源码中的板级选项仍默认关闭，自行编译同款固件时请使用下方的[读卡器配置](#usb-读卡器)。空卡可用 [RISC-V 离线 SD 包](../../docs/offline-sd.zh-CN.md) 初始化，也可按首次开机提示联网。
 
 ## 构建
 
@@ -23,12 +23,12 @@ idf.py --preview -C boards/fakepod_s31/idf -B "$PWD/build/fakepod-s31/system" -p
 board="$PWD/boards/fakepod_s31/idf"
 out="$PWD/build/fakepod-s31/usb"
 idf.py --preview -C "$board" -B "$out" -DIDF_TARGET=esp32s31 \
-  -DSDKCONFIG="$out/sdkconfig" -DPROJECT_VER=5.0.0-usb \
+  -DSDKCONFIG="$out/sdkconfig" -DPROJECT_VER=5.0.1 \
   -DSDKCONFIG_DEFAULTS="$board/sdkconfig.defaults;$board/sdkconfig.defaults.usb-storage" build
 grep -E '^CONFIG_(ASTER_FAKEPOD_USB_STORAGE|TINYUSB_MSC_ENABLED)=y$' "$out/sdkconfig"
 ```
 
-确认最后一条命令输出两项。此处的 `5.0.0-usb` 用于标识[实测配置](../../docs/fakepod-s31-hifi-design.zh-CN.md#abi-5-实机复核)，公开下载的固件仍是默认配置。
+确认最后一条命令输出两项。5.0.0 发行镜像未开启该选项。5.0.1 使用这份附加配置，产品版本升级不改变 ABI 5.0.0。
 
 1. 设备端 Type-C 插头的两个方向分别连接下载串口和原生 USB。先退出应用、停止播放，等安装或文件传输结束，再进入系统的 USB 读卡器模式。
 2. 屏幕提示连接电脑时，若电脑只识别到串口，翻转设备端插头重接。电脑接管 SD 卡期间，设备暂停本地访问。

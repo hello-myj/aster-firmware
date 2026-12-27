@@ -2,7 +2,7 @@
 
 当前 ABI 为 5.0.0。系统、存储、硬件、图形、音视频和网络共使用六个 WASM 入口。SDK 保留类型化的 C API。应用按 CPU 架构重编，固件按开发板构建。详见[服务协议、权限和验证方法](docs/service-abi.zh-CN.md)。
 
-**[下载固件 5.0.0](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0)** · [空白 SD 卡离线安装指南](docs/offline-sd.zh-CN.md) · [版本说明](release/NOTES.md) · [SDK 5.0.2](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.2)
+**[下载固件 5.0.1](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.1)** · [空白 SD 卡离线安装指南](docs/offline-sd.zh-CN.md) · [版本说明](release/NOTES.md) · [SDK 5.0.3](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.3)
 
 从 4.x 升级时，请先保留重要数据。原应用需要用 ABI 5 SDK 重编或从新商城安装。系统使用[独立的 ABI 5 商城源](https://aster-releases.obs.cn-south-1.myhuaweicloud.com/aster-source-v5.json)，旧设备可继续使用原来的源。
 
@@ -10,10 +10,10 @@
 
 - **立创 ESP32-S3 实战派**。Zephyr，240×320，应用目标 `xtensa`，设备标识 `aster.esp32s3.lckfb`。使用下方默认配置。
 - **鱼鹰光电 P4C5**。ESP-IDF 6.0，ST7102 480×480，外接 C5 提供 Wi-Fi。应用目标 `riscv`，设备标识 `osptek-p4-st7102`。[接线、构建与烧录](boards/osptek_p4/README.md)
-- **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。支持本地播放器和经典蓝牙音频。需要 USB 读卡器时，请按[板级说明](boards/fakepod_s31/README.md#usb-读卡器)启用可选配置。
+- **FAKE POD NANO PRO**。ESP32-S31，ESP-IDF 6.1，460×460，应用目标 `riscv`，设备标识 `fakepod-s31`。支持本地播放器和经典蓝牙音频。5.0.1 整机镜像已开启 [USB 读卡器](boards/fakepod_s31/README.md#usb-读卡器)。
 - **微雪 ESP32-S3-Touch-LCD-3.5B**。Zephyr 实验性配置，应用目标 `xtensa`。使用 `boards/waveshare_35b/selection.conf` 单独构建。[板级说明](boards/waveshare_35b/README.md)
 
-5.0.0 提供前三款板的整机镜像。P4C5 用于 P4 v3.x，立创 S3 使用独立的 Xtensa 包。P4C5 和 S31 可共用 RISC-V 离线 SD 包，两者的固件镜像不同。P4C5 和立创 S3 已实机验证。S31 的[实机记录](docs/fakepod-s31-hifi-design.zh-CN.md#abi-5-实机复核)对应启用 USB 读卡器的构建，公开的默认镜像关闭了该选项。微雪板保留源码配置。
+5.0.1 提供前三款板的整机镜像。P4C5 使用 P4 v3.x 版本，立创 S3 使用独立的 Xtensa 包。P4C5 和 S31 可共用 RISC-V 离线 SD 包，固件镜像按板型选择。S31 的[串口续传修复](docs/fakepod-s31-hifi-design.zh-CN.md#usb-串口续传复核)已在开启读卡器的同源构建上实测。三款正式下载文件的核验范围见[发行说明](release/NOTES.md)。微雪板保留源码配置。
 
 ## 开发与验证
 
@@ -30,7 +30,7 @@
 
 ## 使用发行包
 
-解压 [SDK 5.0.2](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.2) 并按包内说明配置命令行。Windows 可直接在 SDK 目录用 `.\aster.exe`，Linux 用 `./aster`。以下示例列出可用镜像并只下载 P4C5 版本。
+解压 [SDK 5.0.3](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.3) 并按包内说明配置命令行。Windows 可直接在 SDK 目录用 `.\aster.exe`，Linux 用 `./aster`。以下示例列出可用镜像并只下载 P4C5 版本。
 
 ```text
 aster --version
@@ -50,13 +50,13 @@ python tools/firmware.py build
 python tools/firmware.py flash
 ```
 
-Zephyr 正式构建可以用 `python tools/firmware.py build --release-version 5.0.0` 指定设备信息页的版本号。后续常规构建会清除该参数，显示当前标签或开发提交。两块 ESP-IDF 板各自使用对应版本的 IDF 环境和独立构建目录，命令见上方板级说明。
+Zephyr 正式构建可以用 `python tools/firmware.py build --release-version 5.0.1` 指定设备信息页的版本号。后续常规构建会清除该参数，显示当前标签或开发提交。两块 ESP-IDF 板各自使用对应版本的 IDF 环境和独立构建目录，命令见上方板级说明。
 
 ## 首次开机与应用安装
 
 在已发布初始化资源的板上插好 SD 卡，首次开机按屏幕提示用手机连接设备热点，在网页填写 Wi-Fi。设备从默认 OBS 源下载并校验系统字体和本机商城 0.3.11，完成后进入桌面。已有完整资源的卡可离线启动。自建服务或更换证书见 [首次开机](docs/first-boot-setup.md) 和 [下载源配置](docs/distribution-config.md)。
 
-[从工程到设备](docs/quickstart.md)介绍 SDK 5.0.2 和 ABI 5 源码模拟器的用法。开发者可从 SDK 通过串口安装 AOT 包。以下以 RISC-V 为例，立创板使用 `xtensa`。固件在安装时核对架构、ABI 和包完整性，在启动时核对清单中的 `supported_boards` 和 `requires`。
+[从工程到设备](docs/quickstart.md)介绍 SDK 5.0.3 和 ABI 5 源码模拟器的用法。开发者可从 SDK 通过串口安装 AOT 包。以下以 RISC-V 为例，立创板使用 `xtensa`。固件在安装时核对架构、ABI 和包完整性，在启动时核对清单中的 `supported_boards` 和 `requires`。
 
 ```text
 aster deploy dist/riscv/<应用>.ast --target riscv --port <串口> --run

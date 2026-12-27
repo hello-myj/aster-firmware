@@ -1,6 +1,6 @@
 # 从工程到设备
 
-当前 ABI 为 5.0.0。[固件 5.0.0](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0) 可运行 [SDK 5.0.2](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.2) 或同系列早期 SDK 编译的 ABI 5 包。迁移 4.x 应用时须从源码重编，详见[服务协议](service-abi.zh-CN.md)。
+当前 ABI 为 5.0.0。[固件 5.0.1](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.1) 可运行 [SDK 5.0.3](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.3) 或同系列早期 SDK 编译的 ABI 5 包。迁移 4.x 应用时须从源码重编，详见[服务协议](service-abi.zh-CN.md)。
 
 立创 ESP32-S3 实战派与微雪 S3 使用 `xtensa`；鱼鹰光电 P4C5 和 FAKE POD NANO PRO 使用 `riscv`。下例为立创板构建一个 AOT 包，同时用其中的 WASM 在主机做首帧检查。跨架构部署时应为目标架构重新构建。
 
@@ -15,7 +15,7 @@ node aster-sim/src/cli.js my-game/dist/xtensa/test.quickstart.ast --profile lckf
 
 改完 `my-game/src/main.c` 后重新 build 和 verify。模拟器执行包里的 WASM，忽略 Xtensa AOT。
 
-如需启动桌面，请按[桌面说明](https://github.com/hello-myj/aster-sim/blob/main/desktop/README.md)构建原生核心，并将 `ASTER_SIM_ROOT` 设为模拟器仓库根目录。用 SDK 5.0.2 的 `aster sim --profile lckfb-s3 --app my-game` 启动。
+如需启动桌面，请按[桌面说明](https://github.com/hello-myj/aster-sim/blob/main/desktop/README.md)构建原生核心，并将 `ASTER_SIM_ROOT` 设为模拟器仓库根目录。用 SDK 5.0.3 的 `aster sim --profile lckfb-s3 --app my-game` 启动。
 
 设备刷入对应开发板的固件后，插入 SD 卡完成[首次开机](first-boot-setup.md)。在 SDK 中通过串口安装刚才验证的包。
 

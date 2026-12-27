@@ -8,7 +8,7 @@
 驱动均可直接复用。Zephyr 保留原 S3 目标；共享的应用、文件、图形和音频逻辑
 通过独立的 IDF 组件接入，未把原 S3 平台切换到 IDF。
 
-[固件 5.0.0](../../release/NOTES.md) 的整机镜像适用于 P4 v3.x。SDK 5.0.2 可用 `aster firmware download --board osptek-p4` 获取镜像。空卡可使用 [RISC-V 离线包](../../docs/offline-sd.zh-CN.md)。本轮实机更新仅写应用分区，沿用已验收的[二级引导器修复](../../docs/p4-boot-analysis.zh-CN.md)。六轮桌面基准测得 38.1–38.5 FPS，面板约 60 Hz。以下早期测试数据保留各自的版本和配置。
+[固件 5.0.1](../../release/NOTES.md) 的整机镜像适用于 P4 v3.x。SDK 5.0.3 可用 `aster firmware download --board osptek-p4` 获取镜像。空卡可使用 [RISC-V 离线包](../../docs/offline-sd.zh-CN.md)。5.0.0 实机更新时仅写应用分区，沿用已验收的[二级引导器修复](../../docs/p4-boot-analysis.zh-CN.md)。当时六轮桌面基准测得 38.1–38.5 FPS，面板约 60 Hz。以下早期测试数据保留各自的版本和配置。
 
 ## 通过 USB 复制 SD 卡文件
 

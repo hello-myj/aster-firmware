@@ -1,78 +1,78 @@
 {
   "schema": 1,
   "abi": "5.0.0",
-  "tag": "firmware-v5.0.0",
-  "source_revision": "50f552bbe34237bb7e338268ef829a016fe46a11",
+  "tag": "firmware-v5.0.1",
+  "source_revision": "ff5ec0dc49f6b699f0ef883fc8a9270b58bbbbad",
   "assets": [
     {
-      "file": "aster-firmware-5.0.0-fakepod-s31.bin",
-      "bytes": 3394688,
-      "sha256": "74c6f281ce3bde7c56e2635b97f5f00c00b61352ec52729b8a1f2b2cb16cf42d",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/74c6f281ce3bde7c56e2635b97f5f00c00b61352ec52729b8a1f2b2cb16cf42d/aster-firmware-5.0.0-fakepod-s31.bin"
+      "file": "aster-firmware-5.0.1-fakepod-s31.bin",
+      "bytes": 3447600,
+      "sha256": "ec424e440ac2edb2a1cbc784de645f3b600d9b22a562b7059a58b40af8132893",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/ec424e440ac2edb2a1cbc784de645f3b600d9b22a562b7059a58b40af8132893/aster-firmware-5.0.1-fakepod-s31.bin"
     },
     {
-      "file": "aster-firmware-5.0.0-lckfb-s3.bin",
+      "file": "aster-firmware-5.0.1-lckfb-s3.bin",
       "bytes": 1899380,
-      "sha256": "e5b3dd22c86f02bd9f37442e9c0eb1df4a981672dbf575a8ec79541df847561b",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/e5b3dd22c86f02bd9f37442e9c0eb1df4a981672dbf575a8ec79541df847561b/aster-firmware-5.0.0-lckfb-s3.bin"
+      "sha256": "3fa82b2ed77459a273e471bdc3e50c020e0136bb32ff507fbb319b66e538e9b5",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/3fa82b2ed77459a273e471bdc3e50c020e0136bb32ff507fbb319b66e538e9b5/aster-firmware-5.0.1-lckfb-s3.bin"
     },
     {
-      "file": "aster-firmware-5.0.0-osptek-p4-st7102.bin",
-      "bytes": 2509904,
-      "sha256": "aed6ed3d2c4ed82ba3dc499459b053021c05e3d295d1aa29758a0808ad50a591",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/aed6ed3d2c4ed82ba3dc499459b053021c05e3d295d1aa29758a0808ad50a591/aster-firmware-5.0.0-osptek-p4-st7102.bin"
+      "file": "aster-firmware-5.0.1-osptek-p4-st7102.bin",
+      "bytes": 2510304,
+      "sha256": "db80b645dd287c0c1db332b1c30bd6b3d8f54542ba276d919fe01fb6d660a74e",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/db80b645dd287c0c1db332b1c30bd6b3d8f54542ba276d919fe01fb6d660a74e/aster-firmware-5.0.1-osptek-p4-st7102.bin"
     },
     {
-      "file": "aster-sd-5.0.0-riscv.zip",
-      "bytes": 42639253,
-      "sha256": "b33e1f6034682da020dca66b08e55e6a07a92d0e7be42390b33e437f7bd3eb77",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/b33e1f6034682da020dca66b08e55e6a07a92d0e7be42390b33e437f7bd3eb77/aster-sd-5.0.0-riscv.zip"
+      "file": "aster-sd-5.0.1-riscv.zip",
+      "bytes": 42639326,
+      "sha256": "18782a721202f357bb681e4375e5e474ebf10204536c8bd3b9755a055b0a3060",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/18782a721202f357bb681e4375e5e474ebf10204536c8bd3b9755a055b0a3060/aster-sd-5.0.1-riscv.zip"
     },
     {
-      "file": "aster-sd-5.0.0-xtensa.zip",
-      "bytes": 42641050,
-      "sha256": "06a7df3a344110644ffb5a2b38d36f0c6f2ac363d4a0efcd95813e2c8d8fb673",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/06a7df3a344110644ffb5a2b38d36f0c6f2ac363d4a0efcd95813e2c8d8fb673/aster-sd-5.0.0-xtensa.zip"
+      "file": "aster-sd-5.0.1-xtensa.zip",
+      "bytes": 42641123,
+      "sha256": "9579fdb52c9f7f0c62e0142acedc548917ed63de426944eeb4e36122b6f46c06",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/9579fdb52c9f7f0c62e0142acedc548917ed63de426944eeb4e36122b6f46c06/aster-sd-5.0.1-xtensa.zip"
     },
     {
       "file": "SD-OFFLINE.md",
-      "bytes": 3162,
-      "sha256": "08e80fb0f3793d8d60fce132aef3ab7bfb1853c69d19421f1646aa836182121d",
-      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/08e80fb0f3793d8d60fce132aef3ab7bfb1853c69d19421f1646aa836182121d/SD-OFFLINE.md"
+      "bytes": 3284,
+      "sha256": "a665a0871a330eb0afb0c5e655c6887802538e84403318cadeae42b370b93b53",
+      "url": "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/a665a0871a330eb0afb0c5e655c6887802538e84403318cadeae42b370b93b53/SD-OFFLINE.md"
     }
   ],
   "boards": {
     "fakepod-s31": {
-      "file": "aster-firmware-5.0.0-fakepod-s31.bin",
-      "bytes": 3394688,
-      "sha256": "74c6f281ce3bde7c56e2635b97f5f00c00b61352ec52729b8a1f2b2cb16cf42d",
-      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.0/aster-firmware-5.0.0-fakepod-s31.bin",
+      "file": "aster-firmware-5.0.1-fakepod-s31.bin",
+      "bytes": 3447600,
+      "sha256": "ec424e440ac2edb2a1cbc784de645f3b600d9b22a562b7059a58b40af8132893",
+      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.1/aster-firmware-5.0.1-fakepod-s31.bin",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/74c6f281ce3bde7c56e2635b97f5f00c00b61352ec52729b8a1f2b2cb16cf42d/aster-firmware-5.0.0-fakepod-s31.bin"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/ec424e440ac2edb2a1cbc784de645f3b600d9b22a562b7059a58b40af8132893/aster-firmware-5.0.1-fakepod-s31.bin"
       ],
       "chip": "esp32s31",
       "flash_address": "0x0",
       "no_stub": true
     },
     "lckfb-s3": {
-      "file": "aster-firmware-5.0.0-lckfb-s3.bin",
+      "file": "aster-firmware-5.0.1-lckfb-s3.bin",
       "bytes": 1899380,
-      "sha256": "e5b3dd22c86f02bd9f37442e9c0eb1df4a981672dbf575a8ec79541df847561b",
-      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.0/aster-firmware-5.0.0-lckfb-s3.bin",
+      "sha256": "3fa82b2ed77459a273e471bdc3e50c020e0136bb32ff507fbb319b66e538e9b5",
+      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.1/aster-firmware-5.0.1-lckfb-s3.bin",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/e5b3dd22c86f02bd9f37442e9c0eb1df4a981672dbf575a8ec79541df847561b/aster-firmware-5.0.0-lckfb-s3.bin"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/3fa82b2ed77459a273e471bdc3e50c020e0136bb32ff507fbb319b66e538e9b5/aster-firmware-5.0.1-lckfb-s3.bin"
       ],
       "chip": "esp32s3",
       "flash_address": "0x0",
       "no_stub": false
     },
     "osptek-p4-st7102": {
-      "file": "aster-firmware-5.0.0-osptek-p4-st7102.bin",
-      "bytes": 2509904,
-      "sha256": "aed6ed3d2c4ed82ba3dc499459b053021c05e3d295d1aa29758a0808ad50a591",
-      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.0/aster-firmware-5.0.0-osptek-p4-st7102.bin",
+      "file": "aster-firmware-5.0.1-osptek-p4-st7102.bin",
+      "bytes": 2510304,
+      "sha256": "db80b645dd287c0c1db332b1c30bd6b3d8f54542ba276d919fe01fb6d660a74e",
+      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.1/aster-firmware-5.0.1-osptek-p4-st7102.bin",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/aed6ed3d2c4ed82ba3dc499459b053021c05e3d295d1aa29758a0808ad50a591/aster-firmware-5.0.0-osptek-p4-st7102.bin"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/db80b645dd287c0c1db332b1c30bd6b3d8f54542ba276d919fe01fb6d660a74e/aster-firmware-5.0.1-osptek-p4-st7102.bin"
       ],
       "chip": "esp32p4",
       "flash_address": "0x0",
@@ -81,12 +81,12 @@
   },
   "offline_sd": {
     "riscv": {
-      "file": "aster-sd-5.0.0-riscv.zip",
-      "bytes": 42639253,
-      "sha256": "b33e1f6034682da020dca66b08e55e6a07a92d0e7be42390b33e437f7bd3eb77",
-      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.0/aster-sd-5.0.0-riscv.zip",
+      "file": "aster-sd-5.0.1-riscv.zip",
+      "bytes": 42639326,
+      "sha256": "18782a721202f357bb681e4375e5e474ebf10204536c8bd3b9755a055b0a3060",
+      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.1/aster-sd-5.0.1-riscv.zip",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/b33e1f6034682da020dca66b08e55e6a07a92d0e7be42390b33e437f7bd3eb77/aster-sd-5.0.0-riscv.zip"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/18782a721202f357bb681e4375e5e474ebf10204536c8bd3b9755a055b0a3060/aster-sd-5.0.1-riscv.zip"
       ],
       "boards": [
         "osptek-p4-st7102",
@@ -95,12 +95,12 @@
       "store_version": "0.3.11"
     },
     "xtensa": {
-      "file": "aster-sd-5.0.0-xtensa.zip",
-      "bytes": 42641050,
-      "sha256": "06a7df3a344110644ffb5a2b38d36f0c6f2ac363d4a0efcd95813e2c8d8fb673",
-      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.0/aster-sd-5.0.0-xtensa.zip",
+      "file": "aster-sd-5.0.1-xtensa.zip",
+      "bytes": 42641123,
+      "sha256": "9579fdb52c9f7f0c62e0142acedc548917ed63de426944eeb4e36122b6f46c06",
+      "url": "https://github.com/hello-myj/aster-firmware/releases/download/firmware-v5.0.1/aster-sd-5.0.1-xtensa.zip",
       "mirrors": [
-        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/06a7df3a344110644ffb5a2b38d36f0c6f2ac363d4a0efcd95813e2c8d8fb673/aster-sd-5.0.0-xtensa.zip"
+        "https://aster-releases.obs.cn-south-1.myhuaweicloud.com/artifacts/9579fdb52c9f7f0c62e0142acedc548917ed63de426944eeb4e36122b6f46c06/aster-sd-5.0.1-xtensa.zip"
       ],
       "boards": [
         "lckfb-s3"

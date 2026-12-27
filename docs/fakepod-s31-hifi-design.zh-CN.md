@@ -6,7 +6,7 @@
 
 ## ABI 5 实机复核
 
-2026-12-27 在 FAKE POD NANO PRO S31 V1 上使用 ESP-IDF 6.1，将固件 5.0.0 源码与[板级 USB 读卡器配置](../boards/fakepod_s31/README.md#usb-读卡器)一起编译，版本标记为 `5.0.0-usb`。[公开整机镜像](../release/NOTES.md)默认关闭读卡器，仍按离线检查记录。设备升级前已核对 USB 身份、芯片、分区表和启动槽。仅更新当时的活动应用分区，写后校验通过，引导器、分区表和启动槽选择保持原样。
+2026-12-27 在 FAKE POD NANO PRO S31 V1 上使用 ESP-IDF 6.1，将固件 5.0.0 源码与[板级 USB 读卡器配置](../boards/fakepod_s31/README.md#usb-读卡器)一起编译，版本标记为 `5.0.0-usb`。[5.0.0 发行镜像](https://github.com/hello-myj/aster-firmware/releases/tag/firmware-v5.0.0)默认关闭读卡器。[5.0.1 发行镜像](../release/NOTES.md)开启读卡器并包含下文的串口修复。设备升级前已核对 USB 身份、芯片、分区表和启动槽。仅更新当时的活动应用分区，写后校验通过，引导器、分区表和启动槽选择保持原样。
 
 | 项目 | 实机结果 |
 | --- | --- |

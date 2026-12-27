@@ -4,7 +4,7 @@
 
 ## 决策
 
-**[固件 5.0.0](../release/NOTES.md) 仅支持 ABI 5。** SDK 保留面向应用的 C 函数名。从 4.x 迁移的应用须从源码重编并重新安装，此前由 SDK 5.0.x 编译的 ABI 5 应用可继续使用。安装器校验最低版本和目标主版本，启动时也会拦截 SD 卡上已安装的旧主版本。配套使用 [SDK 5.0.2](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.2)、[商城 0.3.11](first-boot-setup.md) 和 [ABI 5 模拟器源码](https://github.com/hello-myj/aster-sim/tree/fd04d322ab03a30a9b6b9460622ce92d115fd5c6)。
+**[固件 5.0.1](../release/NOTES.md) 仅支持 ABI 5。** SDK 保留面向应用的 C 函数名。从 4.x 迁移的应用须从源码重编并重新安装，此前由 SDK 5.0.x 编译的 ABI 5 应用可继续使用。安装器校验最低版本和目标主版本，启动时也会拦截 SD 卡上已安装的旧主版本。配套使用 [SDK 5.0.3](https://github.com/hello-myj/aster-sdk/releases/tag/sdk-v5.0.3)、[商城 0.3.11](first-boot-setup.md) 和 [ABI 5 模拟器源码](https://github.com/hello-myj/aster-sim/tree/fd04d322ab03a30a9b6b9460622ce92d115fd5c6)。
 
 设计基线为 firmware `fae81a6`、SDK `189ac5f`、sim `60b33e5`、apps `896532a`、releases `e902ef5`。基线 SDK 的 `contract/api.json` 列出 100 个 Aster 签名，这是可用接口总数。单个应用实际依赖以产物的导入段为准。基线契约来自 `tools/export_contract.py` 对 Zephyr 表的提取，IDF 另外向 WAMR 分组注册。5.0 从公共头中导出操作号和参数数目，SDK 和模拟器使用这份契约。
 
