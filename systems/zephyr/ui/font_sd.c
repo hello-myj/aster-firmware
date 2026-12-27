@@ -23,6 +23,7 @@
 #define SPARSE_N 192u
 #define SCRATCH_BYTES ASTER_FONT_MAX_SCRATCH
 BUILD_ASSERT(ASTER_FONT_MAX_BMP <= SPARSE_BYTES && SCRATCH_BYTES > 0);
+BUILD_ASSERT(SPARSE_BYTES <= UINT16_MAX);
 BUILD_ASSERT(LV_DRAW_BUF_STRIDE_ALIGN == 1);
 
 enum { ST_EMPTY, ST_SPARSE, ST_DEAD };
@@ -39,13 +40,24 @@ typedef struct {
 	uint32_t first, last, offset;
 } cp_iv_t;
 
+/* The source-file offset and face size are not needed once a glyph is in
+ * memory. Keep the lookup key, draw metrics and packed bitmap span together. */
 struct sparse_ent {
-	uint8_t px;
-	uint32_t cp;
-	cp_rec_t rec;
-	uint16_t off, len;
-	uint32_t touched;
+	uint32_t cp, touched;
+	uint16_t off, len, adv;
+	int16_t left, top;
+	uint8_t w, h;
 };
+
+#if defined(ASTER_SYSTEM_ESP_IDF) && defined(CONFIG_IDF_TARGET_ESP32P4)
+#define DESKTOP_FONT_BUDGET (64u * 1024u)
+struct desktop_face {
+	uint32_t clock;
+	uint16_t n, used;
+	uint8_t payload[];
+};
+static size_t desktop_bytes;
+#endif
 
 struct sparse_cache {
 	uint8_t *mem, *scratch;
@@ -62,6 +74,9 @@ typedef struct {
 	volatile uint32_t cache_bytes, cache_used, cache_glyphs;
 	cp_iv_t *ivs;
 	struct sparse_cache *cache;
+#ifdef DESKTOP_FONT_BUDGET
+	struct desktop_face *desktop;
+#endif
 	lv_draw_buf_t dbuf;
 	lv_font_t font;
 } slot_t;
@@ -275,6 +290,57 @@ static void cache_free(struct sparse_cache *c)
 	aster_os_free_external(c);
 }
 
+#ifdef DESKTOP_FONT_BUDGET
+/* Save only the desktop's populated records and bitmap bytes. No scratch
+ * buffers, unused capacity, file handles or guest glyphs cross the handoff.
+ * All calls run on the same UI worker. A cold load is always safe. */
+static void save_desktop_face(slot_t *s)
+{
+	const struct sparse_cache *c = s->cache;
+	if (!c || !c->n || s->desktop)
+		return;
+	size_t index = c->n * sizeof(*c->entries);
+	size_t bytes = sizeof(struct desktop_face) + index + c->used;
+	if (bytes > DESKTOP_FONT_BUDGET - desktop_bytes)
+		return;
+	struct desktop_face *face = aster_os_alloc_external(bytes);
+	if (!face)
+		return;
+	face->clock = c->clock;
+	face->n = c->n;
+	face->used = (uint16_t)c->used;
+	memcpy(face->payload, c->entries, index);
+	memcpy(face->payload + index, c->mem, c->used);
+	desktop_bytes += bytes;
+	s->desktop = face;
+}
+
+/* Passing no destination discards the snapshot, including on SD reload. */
+static void consume_desktop_face(slot_t *s, struct sparse_cache *c)
+{
+	struct desktop_face *face = s->desktop;
+	if (!face)
+		return;
+	size_t index = face->n * sizeof(struct sparse_ent);
+	if (c && face->n <= c->limit && face->used <= c->capacity) {
+		c->clock = face->clock;
+		s->cache_glyphs = c->n = face->n;
+		s->cache_used = c->used = face->used;
+		memcpy(c->entries, face->payload, index);
+		memcpy(c->mem, face->payload + index, face->used);
+	}
+	desktop_bytes -= sizeof(*face) + index + face->used;
+	aster_os_free_external(face);
+	s->desktop = NULL;
+}
+
+static void discard_desktop_faces(void)
+{
+	for (uint32_t i = 0; i < ARRAY_SIZE(s_slots); ++i)
+		consume_desktop_face(&s_slots[i], NULL);
+}
+#endif
+
 static bool cache_alloc(slot_t *s, uint16_t limit, uint32_t capacity)
 {
 	size_t bytes = sizeof(struct sparse_cache) + limit * sizeof(struct sparse_ent);
@@ -289,6 +355,10 @@ static bool cache_alloc(slot_t *s, uint16_t limit, uint32_t capacity)
 		cache_free(c);
 		return false;
 	}
+#ifdef DESKTOP_FONT_BUDGET
+	if (!s_full_refs)
+		consume_desktop_face(s, c);
+#endif
 	s->cache = c;
 	s->cache_bytes = bytes + capacity + SCRATCH_BYTES;
 	aster_service_logf(3, "cpfont cache: %upx allocated %u B", s->px,
@@ -300,13 +370,23 @@ static bool cache_acquire(slot_t *s)
 {
 	if (s->cache)
 		return true;
-#if defined(ASTER_SYSTEM_ESP_IDF) && defined(CONFIG_IDF_TARGET_ESP32P4)
+#ifdef DESKTOP_FONT_BUDGET
 	/* Launcher captions and pull labels share the 14 px face. Keep a full
 	 * rotation hot, but fall back to the normal budget under pressure. */
 	if (!s_full_refs && s->px == 14 && cache_alloc(s, 512, SPARSE_BYTES))
 		return true;
 #endif
-	return cache_alloc(s, SPARSE_N, CLAMP((uint32_t)s->px * s->px * 48u, 8192u, SPARSE_BYTES));
+	uint32_t capacity = CLAMP((uint32_t)s->px * s->px * 48u, 8192u, SPARSE_BYTES);
+	if (cache_alloc(s, SPARSE_N, capacity))
+		return true;
+#ifdef DESKTOP_FONT_BUDGET
+	/* Visible text takes precedence over a faster return to the launcher. */
+	if (desktop_bytes) {
+		discard_desktop_faces();
+		return cache_alloc(s, SPARSE_N, capacity);
+	}
+#endif
+	return false;
 }
 
 static uint16_t cache_evict(struct sparse_cache *c)
@@ -412,12 +492,9 @@ static const struct sparse_ent *sparse_fetch(slot_t *s, uint32_t cp, int32_t gi)
 	struct sparse_ent *e = &c->entries[pos];
 	memmove(e + 1, e, (c->n - pos) * sizeof(*e));
 	c->n++;
-	e->px = s->px;
-	e->cp = cp;
-	e->rec = rec;
-	e->off = c->used;
-	e->len = rec.dlen;
-	e->touched = ++c->clock;
+	*e = (struct sparse_ent){.cp = cp, .touched = ++c->clock,
+	                         .off = (uint16_t)c->used, .len = rec.dlen, .adv = rec.adv,
+	                         .left = rec.left, .top = rec.top, .w = rec.w, .h = rec.h};
 	c->used += rec.dlen;
 	s->cache_used = c->used;
 	s->cache_glyphs = c->n;
@@ -463,11 +540,11 @@ static bool sd_get_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *d, uint32_t l
 		if (!e) {
 			return false;
 		}
-		d->adv_w = (uint16_t)((e->rec.adv + 8) >> 4);
-		d->box_w = e->rec.w;
-		d->box_h = e->rec.h;
-		d->ofs_x = e->rec.left;
-		d->ofs_y = (int16_t)((int)e->rec.top - (int)e->rec.h + 1);
+		d->adv_w = (uint16_t)((e->adv + 8) >> 4);
+		d->box_w = e->w;
+		d->box_h = e->h;
+		d->ofs_x = e->left;
+		d->ofs_y = (int16_t)((int)e->top - (int)e->h + 1);
 		d->stride = 0;
 		d->format = LV_FONT_GLYPH_FORMAT_A8;
 		d->is_placeholder = false;
@@ -489,28 +566,28 @@ static const void *sd_get_bitmap(lv_font_glyph_dsc_t *d, lv_draw_buf_t *buf)
 		const struct sparse_ent *e = cp ? sparse_fetch(s, cp, (int32_t)gi) : NULL;
 		uint32_t stride;
 
-		if (!e || e->rec.w == 0u || e->rec.h == 0u) {
+		if (!e || e->w == 0u || e->h == 0u) {
 			return NULL;
 		}
-		stride = lv_draw_buf_width_to_stride(e->rec.w, LV_COLOR_FORMAT_A8);
-		if (stride * e->rec.h > SCRATCH_BYTES || !s->cache ||
+		stride = lv_draw_buf_width_to_stride(e->w, LV_COLOR_FORMAT_A8);
+		if (stride * e->h > SCRATCH_BYTES || !s->cache ||
 		    (uint32_t)e->off + e->len > s->cache->used) {
 			return NULL;
 		}
-		for (uint32_t y = 0; y < e->rec.h; y++) {
+		for (uint32_t y = 0; y < e->h; y++) {
 			uint8_t *row = s->cache->scratch + y * stride;
 			uint32_t x;
 
-			for (x = 0; x < e->rec.w; x++) {
-				row[x] = pix2a(s->cache->mem + e->off, y * e->rec.w + x,
+			for (x = 0; x < e->w; x++) {
+				row[x] = pix2a(s->cache->mem + e->off, y * e->w + x,
 				               s->two_bpp != 0u);
 			}
 			for (; x < stride; x++) {
 				row[x] = 0;
 			}
 		}
-		lv_draw_buf_init(&s->dbuf, e->rec.w, e->rec.h, LV_COLOR_FORMAT_A8, stride,
-		                 s->cache->scratch, stride * e->rec.h);
+		lv_draw_buf_init(&s->dbuf, e->w, e->h, LV_COLOR_FORMAT_A8, stride,
+		                 s->cache->scratch, stride * e->h);
 		d->entry = NULL;
 		return &s->dbuf;
 	}
@@ -743,7 +820,7 @@ void aster_font_sd_stats(aster_font_sd_stats_t *out)
 		*out = s_st;
 }
 
-void aster_font_sd_cache_drop(void)
+static void cache_drop_active(void)
 {
 	font_io_close();
 	s_io_depth = 0;
@@ -761,6 +838,14 @@ void aster_font_sd_cache_drop(void)
 	}
 	if (freed)
 		aster_service_logf(3, "cpfont cache: released %u B", freed);
+}
+
+void aster_font_sd_cache_drop(void)
+{
+	cache_drop_active();
+#ifdef DESKTOP_FONT_BUDGET
+	discard_desktop_faces();
+#endif
 }
 
 void aster_font_sd_reload(void)
@@ -783,8 +868,12 @@ void aster_font_sd_session_begin(void)
 {
 	if (!s_inited || s_full_refs++ != 0u)
 		return;
-	/* The launcher has been hidden; font objects stay stable, glyph data does not. */
-	aster_font_sd_cache_drop();
+#ifdef DESKTOP_FONT_BUDGET
+	for (uint32_t i = 0; i < ARRAY_SIZE(s_slots); ++i)
+		save_desktop_face(&s_slots[i]);
+	aster_service_logf(3, "cpfont desktop retained %u B", (unsigned)desktop_bytes);
+#endif
+	cache_drop_active();
 	aster_service_logf(3, "cpfont app session: size caches on demand");
 }
 
@@ -792,7 +881,7 @@ void aster_font_sd_session_end(void)
 {
 	if (!s_full_refs || --s_full_refs)
 		return;
-	aster_font_sd_cache_drop();
+	cache_drop_active();
 	aster_service_logf(3, "cpfont app session: caches released");
 }
 

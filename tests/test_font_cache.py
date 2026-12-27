@@ -104,7 +104,7 @@ int main(void) {
         structs = s[start : s.index('static const uint8_t LUT2', start)]
         code = s[s.index('/* A synchronous UI operation') : s.index('static bool sd_get_dsc')]
         lifetime = s[
-            s.index('void aster_font_sd_cache_drop') : s.index('bool aster_font_sd_cache_status')
+            s.index('static void cache_drop_active') : s.index('bool aster_font_sd_cache_status')
         ]
         return (
             r'''
@@ -133,6 +133,7 @@ static bool s_probe_first,s_repaint;
 static unsigned s_generation,reload_polls;
 static int aster_font_sd_poll(void){reload_polls++;return 0;}
 static unsigned s_full_refs,disk_reads,live_allocs,fail_mask,io_opens,io_closes,fail_io;
+static size_t live_bytes;
 static bool wide_glyphs;
 static struct {unsigned reads,read_bytes,evictions,misses,miss_filled,hits,load_us,max_load_us,open_us,record_us,bitmap_us,close_us,load_failures;} s_st;
 static uint32_t aster_os_cycle_us(void){static uint32_t clock;return ++clock;}
@@ -140,9 +141,16 @@ static uint32_t aster_os_elapsed_us(uint32_t t){return t;}
 static void *aster_os_alloc_external(unsigned n) {
  unsigned fail=fail_mask & 1u;fail_mask>>=1;
  if(fail) return NULL;
- void *p=malloc(n);if(p) live_allocs++;return p;
+ size_t *block=malloc(sizeof(*block)+n);
+ if(!block) return NULL;
+ *block=n;live_bytes+=n;live_allocs++;return block+1;
 }
-static void aster_os_free_external(void *p) {if(p) {live_allocs--;free(p);}}
+static void aster_os_free_external(void *p) {
+ if(!p) return;
+ size_t *block=(size_t *)p-1;
+ assert(live_allocs && live_bytes>=*block);
+ live_bytes-=*block;live_allocs--;free(block);
+}
 typedef struct {int px;} aster_os_file_t;
 static void aster_os_file_init(aster_os_file_t *f) {memset(f,0,sizeof(*f));}
 static int aster_os_file_open(aster_os_file_t *f,const char *p,int flags) {assert(flags==1);if(fail_io==1){fail_io=0;return -1;}io_opens++;f->px=atoi(p);return 0;}
@@ -157,6 +165,7 @@ static void rd_rec(cp_rec_t *r,const uint8_t raw[16]) {
  uint32_t index;memcpy(&index,raw,4);memset(r,0,sizeof(*r));
  bool wide=wide_glyphs && index>=64;
  r->w=wide?14:8;r->h=wide?14:16;r->doff=index*128;r->dlen=r->w*r->h/2;
+ r->adv=16*r->w+3;r->left=-2;r->top=11;
 }
 '''
             + code
@@ -174,7 +183,8 @@ int main(void) {
   for(int i=0;i<100;i++) {
    slot_t *f=&s_slots[i/50];int gi=i%50;
    const struct sparse_ent *e=sparse_fetch(f,0x4e00+gi,gi);
-   assert(e && e->px==f->px && e->cp==0x4e00u+(unsigned)gi);
+   assert(e && e->cp==0x4e00u+(unsigned)gi && e->touched);
+   assert(e->w==8 && e->h==16 && e->adv==131 && e->left==-2 && e->top==11);
    assert(e->len==64 && f->cache->mem[e->off]==gi+f->px);
   }
   if(pass) assert(disk_reads==before);
@@ -288,10 +298,15 @@ int main(void) {
     glyph(23);
     assert(s_st.evictions && disk_reads == before);
     aster_font_sd_session_begin();
-    assert(!live_allocs && !face->cache_bytes);
+    assert(live_allocs == EXPANDED && !face->cache_bytes);
     expect_budget(face, 192, 9408);
     aster_font_sd_session_end();
-    assert(!live_allocs && !face->cache_bytes);
+    assert(live_allocs == EXPANDED && !face->cache_bytes);
+    before = disk_reads;
+    glyph(23);
+    assert(disk_reads == before + (EXPANDED ? 0 : 2));
+    aster_font_sd_cache_drop();
+    assert(!live_allocs && !live_bytes);
     if (!EXPANDED) return 0;
 
     /* Each allocation failure must free partial state before falling back. */
@@ -309,6 +324,151 @@ int main(void) {
     expect_budget(face, 512, 49152);
     aster_font_sd_cache_drop();
     assert(!live_allocs && io_opens == io_closes);
+    return 0;
+}
+''')
+
+    def test_p4_desktop_glyph_handoff(self):
+        run_c('#define ASTER_SYSTEM_ESP_IDF 1\n#define CONFIG_IDF_TARGET_ESP32P4 1\n'
+              + self._cache_source() + r'''
+static void prepare(slot_t *face, unsigned px) {
+    face->px = px;
+    snprintf(face->path, sizeof(face->path), "%u", px);
+    face->rec_foff = 32;
+    face->bm_foff = 100000;
+    face->fsize = 1000000;
+    face->state = ST_SPARSE;
+}
+static void fetch(slot_t *s, unsigned i) {
+    unsigned cp = 0x4e00 + (i * 137) % 1009;
+    const struct sparse_ent *e = sparse_fetch(s, cp, i);
+    assert(e && e->cp == cp && e->touched == s->cache->clock);
+    assert(e->adv == 16 * e->w + 3 && e->left == -2 && e->top == 11);
+    assert(e->w == (i < 64 ? 8 : 14) && e->h == (i < 64 ? 16 : 14));
+    assert(e->len == e->w * e->h / 2 && e->off + e->len <= s->cache_used);
+    for (unsigned j = 0; j < e->len; ++j)
+        assert(s->cache->mem[e->off + j] == ((i + s->px) & 255));
+}
+static size_t populate(slot_t *s, unsigned count) {
+    for (unsigned i = 0; i < count; ++i) fetch(s, i);
+    assert(s->cache_glyphs == count);
+    return sizeof(struct desktop_face) + count * sizeof(struct sparse_ent) + s->cache_used;
+}
+static void clean(void) {
+    assert(!desktop_bytes && !live_bytes && !live_allocs && !s_full_refs);
+    assert(io_opens == io_closes);
+    for (unsigned i = 0; i < ARRAY_SIZE(s_slots); ++i)
+        assert(!s_slots[i].cache && !s_slots[i].desktop && !s_slots[i].cache_bytes);
+}
+int main(void) {
+    slot_t *caption = s_slots, *title = s_slots + 1;
+    prepare(caption, 14);
+    prepare(title, 20);
+    wide_glyphs = true;
+
+    /* Snapshot only populated glyphs. The guest must load even a matching
+       codepoint from SD, and nested sessions keep the same guest cache. */
+    size_t a = populate(caption, 400), b = populate(title, 120);
+    unsigned clock = caption->cache->clock;
+    aster_font_sd_session_begin();
+    assert(!caption->cache && !title->cache && live_allocs == 2);
+    assert(desktop_bytes == a + b && live_bytes == desktop_bytes && live_bytes <= 65536);
+    unsigned before = disk_reads;
+    fetch(caption, 1);
+    fetch(caption, 900);
+    assert(disk_reads == before + 4 && caption->cache_glyphs == 2);
+    caption->cache->mem[0] ^= 1;  /* never visible after the guest exits */
+    aster_font_sd_session_begin();
+    aster_font_sd_session_end();
+    fetch(caption, 900);
+    assert(s_full_refs == 1 && disk_reads == before + 4 && desktop_bytes == a + b);
+    aster_font_sd_session_end();
+    assert(live_bytes == a + b && !caption->cache);
+    before = disk_reads;
+    assert(cache_acquire(caption) && caption->cache->clock == clock);
+    assert(!caption->desktop && desktop_bytes == b && title->desktop);
+    assert(populate(caption, 400) == a && disk_reads == before);
+    /* A face not yet restored must survive a second launch exactly once. */
+    aster_font_sd_session_begin();
+    assert(live_allocs == 2 && live_bytes == a + b);
+    aster_font_sd_session_end();
+    assert(populate(title, 120) == b && populate(caption, 400) == a);
+    assert(!desktop_bytes && disk_reads == before);
+    fetch(caption, 900);
+    assert(disk_reads == before + 2);  /* app-only glyph was not retained */
+    aster_font_sd_cache_drop();
+    clean();
+
+    /* A second whole face would exceed the combined 64 KiB limit. */
+    a = populate(caption, 512);
+    b = populate(title, 128);
+    assert(a < 65536 && a + b > 65536);
+    aster_font_sd_session_begin();
+    assert(caption->desktop && !title->desktop && desktop_bytes == a && live_bytes == a);
+    aster_font_sd_session_end();
+    before = disk_reads;
+    fetch(caption, 511);
+    assert(disk_reads == before);
+    fetch(title, 1);
+    assert(disk_reads == before + 2);
+    aster_font_sd_cache_drop();
+    clean();
+
+    /* A small snapshot fits the fallback cache. An oversized one must be
+       discarded before loading new glyphs, never partially restored. */
+    for (unsigned count = 32; count <= 256; count *= 4) {
+        populate(caption, count);
+        aster_font_sd_session_begin();
+        aster_font_sd_session_end();
+        fail_mask = 1;
+        before = disk_reads;
+        fetch(caption, 0);
+        assert(!desktop_bytes && !caption->desktop && caption->cache->capacity == 9408);
+        assert(disk_reads == before + (count == 32 ? 0 : 2));
+        aster_font_sd_cache_drop();
+        clean();
+    }
+
+    /* Failed retention on one face must not poison other faces. */
+    fetch(caption, 1);
+    b = populate(title, 16);
+    fail_mask = 1;
+    aster_font_sd_session_begin();
+    assert(!caption->desktop && title->desktop && desktop_bytes == b && live_bytes == b);
+    aster_font_sd_session_end();
+    aster_font_sd_cache_drop();
+    clean();
+
+    /* A foreground allocation can discard every snapshot and retry once.
+       Fail the descriptor, bitmap or scratch allocation in turn. */
+    for (unsigned fail = 0; fail < 3; ++fail) {
+        fetch(caption, 1);
+        fetch(title, 2);
+        aster_font_sd_session_begin();
+        assert(live_allocs == 2);
+        fail_mask = 1u << fail;
+        fetch(title, 2);
+        assert(!desktop_bytes && !caption->desktop && !title->desktop);
+        assert(live_allocs == 3 && live_bytes == title->cache_bytes);
+        aster_font_sd_session_end();
+        clean();
+    }
+    fetch(caption, 0);
+    aster_font_sd_session_begin();
+    fail_mask = 3;
+    assert(!cache_acquire(title) && !fail_mask && !desktop_bytes && !live_allocs);
+    aster_font_sd_session_end();
+    clean();
+
+    /* Invalidate both an active guest and dormant desktop on SD reload. */
+    fetch(caption, 1);
+    fetch(title, 2);
+    aster_font_sd_session_begin();
+    fetch(title, 3);
+    aster_font_sd_reload();
+    assert(s_generation == 1 && reload_polls == 1);
+    aster_font_sd_session_end();
+    clean();
     return 0;
 }
 ''')
