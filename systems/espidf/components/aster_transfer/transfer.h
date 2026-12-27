@@ -5,7 +5,8 @@
 typedef struct {
     /* Read at most size bytes; negative on timeout/error. */
     int (*read)(void *context,uint8_t *data,size_t size);
-    void (*reply)(void *context,const char *line);
+    /* Return 0 after accepting the complete line, or a negative I/O error. */
+    int (*reply)(void *context, const char *line);
     void *context;
     /* 0 receive, 1 verify, 2 received (not installed), 3 failure. */
     void (*progress)(void *context,unsigned phase,uint32_t done,uint32_t total,int error);

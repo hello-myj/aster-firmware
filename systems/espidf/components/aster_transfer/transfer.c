@@ -55,11 +55,16 @@ static uint32_t part_size(const char *path)
 
 static int token(const aster_transfer_io_t *io, const char *kind, uint32_t value)
 {
-    if (!strcmp(kind, "RESUME") && io->progress)
-        io->progress(io->context, 3, value, 0, -ETIMEDOUT);
     char line[64];
     snprintf(line, sizeof(line), "%s %lu", kind, (unsigned long)value);
-    io->reply(io->context, line);
+    return io->reply(io->context, line);
+}
+
+static int resume(const aster_transfer_io_t *io, uint32_t offset, int reason)
+{
+    if (io->progress)
+        io->progress(io->context, 3, offset, 0, reason);
+    token(io, "RESUME", offset);
     return 1;
 }
 
@@ -134,9 +139,13 @@ int aster_transfer_receive(const char *path, uint32_t length, uint32_t crc, uint
     uint32_t position = offset;
     if (io->progress)
         io->progress(io->context, 0, position, length, 0);
-    if (position < length)
-        token(io, "ACK", position);
     while (position < length) {
+        /* The sender cannot send this frame until it receives the ACK. */
+        int sent = token(io, "ACK", position);
+        if (sent) {
+            (void)finish(file);
+            return resume(io, part_size(temporary), sent);
+        }
         size_t chunk = length - position;
         if (chunk > sizeof(buffer))
             chunk = sizeof(buffer);
@@ -145,27 +154,25 @@ int aster_transfer_receive(const char *path, uint32_t length, uint32_t crc, uint
             int read = io->read(io->context, buffer + got, chunk - got);
             if (read <= 0 || (size_t)read > chunk - got) {
                 (void)finish(file);
-                return token(io, "RESUME", part_size(temporary));
+                return resume(io, part_size(temporary), read < 0 ? read : -EIO);
             }
             got += (size_t)read;
         }
         if (fwrite(buffer, 1, chunk, file) != chunk || fflush(file)) {
             (void)finish(file);
-            return token(io, "RESUME", part_size(temporary));
+            return resume(io, part_size(temporary), -EIO);
         }
         position += (uint32_t)chunk;
         if (io->progress)
             io->progress(io->context, 0, position, length, 0);
-        if (position < length)
-            token(io, "ACK", position);
     }
     if (finish(file))
-        return token(io, "RESUME", part_size(temporary));
+        return resume(io, part_size(temporary), -EIO);
     if (io->progress)
         io->progress(io->context, 1, position, length, 0);
     int status = verify_package(temporary, length, crc, buffer);
     if (status && status != -EBADMSG)
-        return token(io, "RESUME", position);
+        return resume(io, position, status);
     if (status) {
         if (io->progress)
             io->progress(io->context, 3, position, length, -EBADMSG);
@@ -183,6 +190,7 @@ int aster_transfer_receive(const char *path, uint32_t length, uint32_t crc, uint
         return error(io, -errno);
     if (io->progress)
         io->progress(io->context, 2, position, length, 0);
-    io->reply(io->context, "OK");
-    return 0;
+    /* Publication has completed. A lost final receipt must not cause a
+     * second publish or an unsolicited ACK for a future transfer. */
+    return io->reply(io->context, "OK") != 0;
 }

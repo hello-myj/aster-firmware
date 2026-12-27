@@ -1,5 +1,5 @@
-#include "aster_power.h"
 /* SPDX-License-Identifier: MIT */
+#include "aster_power.h"
 #include "transfer.h"
 #include "aster_storage.h"
 #include "aster_pkg.h"
@@ -15,6 +15,23 @@
 #include <stdlib.h>
 #include <errno.h>
 
+static int control_line(const char *line)
+{
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    /* The console VFS can reject a whole write during a transient disconnect
+     * indication. Queue one complete response through the same driver used
+     * for binary RX, including delimiters to isolate it from shell output. */
+    char frame[192];
+    int n = snprintf(frame, sizeof(frame), "\r\n%s\r\n", line);
+    if (n < 0 || n >= (int)sizeof(frame))
+        return -EMSGSIZE;
+    int sent = usb_serial_jtag_write_bytes(frame, (size_t)n, pdMS_TO_TICKS(250));
+    return sent == n ? 0 : -EIO;
+#else
+    return printf("\n%s\n", line) < 0 || fflush(stdout) ? -EIO : 0;
+#endif
+}
+
 static int ping(int argc, char **argv)
 {
     (void)argc;
@@ -23,16 +40,19 @@ static int ping(int argc, char **argv)
     for (unsigned bit = 0; bit < 64; bit++)
         if (aster_sysinfo_has_feature(bit))
             caps |= 1ULL << bit;
-    printf(
-        "\nPONG sd=%d product=aster target=riscv abi=%u.%u caps=%llx serial=shared transfer=packages board=%s drop=crc32"
 #ifdef ASTER_SERIAL_REUSE
-        " reuse=1"
+    const char *reuse = " reuse=1";
+#else
+    const char *reuse = "";
 #endif
-        "\n",
+    char pong[176];
+    int n = snprintf(
+        pong, sizeof(pong),
+        "PONG sd=%d product=aster target=riscv abi=%u.%u caps=%llx serial=shared "
+        "transfer=packages board=%s drop=crc32%s",
         aster_storage_mounted() ? 1 : 0, ASTER_ABI_MAJOR, ASTER_ABI_MINOR,
-        (unsigned long long)caps, CONFIG_ASTER_BOARD_ID);
-    fflush(stdout);
-    return 0;
+        (unsigned long long)caps, CONFIG_ASTER_BOARD_ID, reuse);
+    return n < 0 || n >= (int)sizeof(pong) || control_line(pong) != 0;
 }
 
 static int receive(void *context, uint8_t *data, size_t size)
@@ -46,11 +66,10 @@ static int receive(void *context, uint8_t *data, size_t size)
     return n > 0 ? n : -ETIMEDOUT;
 }
 
-static void reply(void *context, const char *line)
+static int reply(void *context, const char *line)
 {
     (void)context;
-    printf("\n%s\n", line);
-    fflush(stdout);
+    return control_line(line);
 }
 
 static void progress(void *context, unsigned phase, uint32_t done, uint32_t total, int error)
@@ -73,18 +92,15 @@ static int transfer(int argc, char **argv)
      * runs, REPL isn't reading UART; read the driver directly so CR/LF and
      * binary NUL never pass through stdio's terminal transformations. */
     if (argc != 4 && (discard || argc != 5)) {
-        reply(NULL, "ERR -22");
-        return 0;
+        return control_line("ERR -22") != 0;
     }
     char path[192];
     if (discard ? aster_transfer_staged_path(argv[1], path, sizeof(path))
                 : aster_transfer_package_path(argv[1], path, sizeof(path))) {
-        reply(NULL, "ERR -1");
-        return 0;
+        return control_line("ERR -1") != 0;
     }
     if (!aster_storage_mounted()) {
-        reply(NULL, "ERR -19");
-        return 0;
+        return control_line("ERR -19") != 0;
     }
     uint32_t values[3] = {0};
     for (int i = 2; i < argc; i++) {
@@ -92,20 +108,19 @@ static int transfer(int argc, char **argv)
         errno = 0;
         unsigned long value = strtoul(argv[i], &end, i == 3 ? 16 : 10);
         if (!argv[i][0] || argv[i][0] == '-' || *end || errno || value > UINT32_MAX) {
-            reply(NULL, "ERR -22");
-            return 0;
+            return control_line("ERR -22") != 0;
         }
         values[i - 2] = (uint32_t)value;
     }
     if (aster_power_activity_begin()) {
-        reply(NULL, "ERR -16");
-        return 0;
+        return control_line("ERR -16") != 0;
     }
     if (discard) {
         int result = aster_transfer_discard(path, values[0], values[1]);
         aster_power_activity_end();
-        printf("\nDROP %d\n", result);
-        return 0;
+        char line[32];
+        snprintf(line, sizeof(line), "DROP %d", result);
+        return control_line(line) != 0;
     }
     aster_deploy_begin(argv[1], values[0], values[2]);
     const aster_transfer_io_t io = {receive, reply, NULL, progress};

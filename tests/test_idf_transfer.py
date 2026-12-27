@@ -9,7 +9,7 @@ class Transfer(unittest.TestCase):
         run_c('#define _POSIX_C_SOURCE 200809L\n#include "' + str(source) + '"\n' + r'''
 #include <assert.h>
 #include <stdlib.h>
-typedef struct {const uint8_t *data;size_t size,position;char last[64];unsigned acks,phase;uint32_t done,total;int error;} channel;
+typedef struct {const uint8_t *data;size_t size,position;char last[64];unsigned acks,phase,fail_ack;int fail_ok;uint32_t done,total;int error;} channel;
 static void progress(void *p,unsigned phase,uint32_t done,uint32_t total,int error){channel *c=p;c->phase=phase;c->done=done;c->total=total;c->error=error;}
 static int receive(void *p,uint8_t *out,size_t size) {
  channel *c=p;if(c->position==c->size)return -ETIMEDOUT;
@@ -17,9 +17,10 @@ static int receive(void *p,uint8_t *out,size_t size) {
  if(size>c->size-c->position)size=c->size-c->position;
  memcpy(out,c->data+c->position,size);c->position+=size;return (int)size;
 }
-static void reply(void *p,const char *line) {
+static int reply(void *p,const char *line) {
  channel *c=p;snprintf(c->last,sizeof(c->last),"%s",line);
- if(!strncmp(line,"ACK ",4))c->acks++;
+ if(!strncmp(line,"ACK ",4)&&++c->acks==c->fail_ack)return -EIO;
+ return c->fail_ok&&!strcmp(line,"OK")?-EIO:0;
 }
 static void expect_file(const char *path,const uint8_t *data,size_t size) {
  FILE *f=fopen(path,"rb");assert(f);uint8_t actual[4096];
@@ -50,6 +51,19 @@ int main(void) {
  assert(!aster_transfer_receive(file,sizeof(data),crc,0,&io));
  assert(!strcmp(ch.last,"OK") && ch.acks==8);expect_file(file,data,sizeof(data));
  assert(ch.phase==2&&ch.done==sizeof(data)&&ch.total==sizeof(data)&&!ch.error);
+ /* An unqueued ACK must not cause another blocking read. Even if the
+  * file is ready, a lost final reply must not trigger another publish. */
+ for(unsigned failed=1;failed<=2;failed++){
+  ch=(channel){.data=data,.size=sizeof(data),.fail_ack=failed};
+  assert(aster_transfer_receive(file,sizeof(data),crc,0,&io));
+  assert(ch.position==512*(failed-1)&&ch.error==-EIO&&ch.phase==3);
+  assert(!strcmp(ch.last,failed==1?"RESUME 0":"RESUME 512"));
+  expect_file(file,data,sizeof(data));
+ }
+ ch=(channel){.data=data+512,.size=sizeof(data)-512,.fail_ok=1};
+ assert(aster_transfer_receive(file,sizeof(data),crc,512,&io));
+ assert(!strcmp(ch.last,"OK")&&ch.acks==7&&access(part,F_OK));
+ expect_file(file,data,sizeof(data));
  /* Interrupted transfer cannot replace the old verified file. */
  data[0]^=0x7f;crc=aster_transfer_crc32(0,data,sizeof(data));
  ch=(channel){.data=data,.size=700};
