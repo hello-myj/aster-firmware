@@ -18,7 +18,7 @@ int main(void){fresh_root();assert(!aster_pkg_install_bundle_progress("test.ast"
  assert(copies>=5&&syncs>=5&&commits&&last_done==last_total&&last_total>256);assert(!rmrf(root));return 0;}
 ''')
 
-    def program(self):
+    def program(self, installer_config=''):
         pkg = (ROOT / 'systems/zephyr/services/aster_pkg.c').read_text()
         header = (ROOT / 'common/package/aster_pkg_format.h').read_text()
         decode = (ROOT / 'common/package/aster_pkg_decode.c').read_text()
@@ -31,7 +31,7 @@ int main(void){fresh_root();assert(!aster_pkg_install_bundle_progress("test.ast"
         identity = (ROOT / 'common/package/aster_identity.h').read_text().replace('#pragma once', '')
         manifest = '\n'.join(limits + [identity, manifest])
         bounds = decode[decode.index('bool aster_pkg_in_bounds('):decode.index('int aster_pkg_decode(')]
-        installer = pkg[pkg.index('static int json_string_field('):]
+        installer = installer_config + pkg[pkg.index('static int json_string_field('):]
         reader = manager[manager.index('static int read_manifest_at('):manager.index('/* Record fields')]
         directory_check = manager[manager.index('int aster_app_mgr_check_directory('):manager.index('static int remove_part(')]
         version_header = (ROOT / 'systems/zephyr/services/aster_versions.h').read_text()
@@ -96,6 +96,8 @@ static void aster_app_mgr_files_lock(void) {lock_depth++;}
 static void aster_app_mgr_files_unlock(void) {assert(lock_depth);lock_depth--;}
 static bool aster_app_mgr_is_live(const char *id) {(void)id;assert(lock_depth);return busy;}
 static unsigned opens,closes,allocated,freed,installed;
+static unsigned large_attempts,small_attempts;
+static size_t dram_limit=SIZE_MAX;
 static void log_message(const char *fmt,...) {
  va_list ap;va_start(ap,fmt);vsnprintf(last_log,sizeof(last_log),fmt,ap);va_end(ap);
  if(!strncmp(fmt,"installed ",10)) installed++;
@@ -114,6 +116,7 @@ static void log_error(const char *fmt,...) {
 struct fs_file_t {FILE *stream;char path[512];};
 struct fs_dir_t {DIR *dir;};
 struct fs_dirent {char name[256];unsigned type;size_t size;};
+static unsigned resource_reads,resource_writes,last_write;
 static bool fault(const char *op,const char *path) {
  operation_count++;
  return (fail_at && operation_count==fail_at) ||
@@ -146,12 +149,16 @@ static int fs_sync(struct fs_file_t *f) {
  if(fault("sync",f->path)) return result(-EIO);
  return result(fflush(f->stream)?-errno:0);
 }
-static int fs_write(struct fs_file_t *f,const void *data,size_t len) {return aster_fs_write_safe(f,data,len);}
+static int fs_write(struct fs_file_t *f,const void *data,size_t len) {
+ resource_writes++;last_write=len;
+ return aster_fs_write_safe(f,data,len);
+}
 static int fs_close(struct fs_file_t *f) {
  bool bad=fault("close",f->path);closes++;int err=fclose(f->stream);
  return result(bad?-EIO:err?-errno:0);
 }
 static int fs_read(struct fs_file_t *f,void *buf,size_t len) {
+ if(strstr(f->path,"/source-resources/")) resource_reads++;
  return result((int)fread(buf,1,fault("read",f->path)&&len?len-1:len,f->stream));
 }
 #define aster_fs_read_safe fs_read
@@ -212,7 +219,11 @@ static int alias_stat(const char *path,struct fs_dirent *entry) {
 #undef ASTER_APPS_DIR
 static void *aster_psram_alloc(size_t size) {if(manifest_oom)return NULL;void *p=malloc(size);if(p)allocated++;return p;}
 static void aster_psram_free(void *p) {freed++;free(p);}
-static void *aster_dram_alloc(size_t size) {void *p=malloc(size);if(p)allocated++;return p;}
+static void *aster_dram_alloc(size_t size) {
+ if(size>2048) large_attempts++;else small_attempts++;
+ if(size>dram_limit) return NULL;
+ void *p=malloc(size);if(p)allocated++;return p;
+}
 static void aster_dram_free(void *p) {freed++;free(p);}
 static uint16_t aster_le16(const void *p) {const uint8_t *b=p;return b[0]|(uint16_t)b[1]<<8;}
 static uint32_t aster_le32(const void *p) {const uint8_t *b=p;return b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24;}
@@ -237,6 +248,7 @@ static int aster_pkg_parse(const uint8_t *img,size_t n,aster_manifest_t *m,
 ''' + bounds + version_header + '\n' + versions + code_dir + music + sandbox + installer + reader + r'''
 static void fresh_root(void) {
  strcpy(root,"/tmp/aster-install-io-XXXXXX");assert(mkdtemp(root));
+ resource_reads=resource_writes=last_write=large_attempts=small_attempts=0;dram_limit=SIZE_MAX;
  opens=closes=allocated=freed=installed=0;busy=manifest_oom=false;assert(!lock_depth);error_log[0]=0;fail_op=fail_path=NULL;operation_count=fail_at=crash_at=0;revision=1;pinned_slot=-2;
 }
 
@@ -326,15 +338,58 @@ int main(void) {
 }
 ''')
 
-    def test_nested_resources_and_partial_blocks_release_temporary_memory(self):
+    def test_external_resource_changes_after_measurement_keep_active_slot(self):
         run_c(self.program() + r'''
+enum mutation { DROP_EMPTY, ADD_EMPTY, SHRINK, GROW };
+static enum mutation change;
+static bool changed;
+static void mutate(void *ctx,aster_install_phase phase,uint64_t done,uint64_t total,const char *file){
+ (void)file;assert(done<=total);assert(phase!=ASTER_INSTALL_COMMIT);
+ if(phase!=ASTER_INSTALL_COPY||changed) return;
+ changed=true;assert(!done);
+ const char *path=ctx;
+ if(change==DROP_EMPTY) assert(!unlink(path));
+ else if(change==ADD_EMPTY) {FILE *f=fopen(path,"wb");assert(f&&!fclose(f));}
+ else assert(!truncate(path,change==SHRINK?3:5));
+}
 int main(void) {
+ for(change=DROP_EMPTY;change<=GROW;change++){
+  prepare_upgrade();char resources[160],file[192];changed=false;
+  snprintf(resources,sizeof(resources),"%s/source-resources",root);assert(!aster_storage_mkdir_p(resources));
+  snprintf(file,sizeof(file),"%s/extra.bin",resources);
+  if(change!=ADD_EMPTY){
+   FILE *f=fopen(file,"wb");assert(f);
+   if(change!=DROP_EMPTY) assert(fwrite("abcd",1,4,f)==4);
+   assert(!fclose(f));
+  }
+  assert(aster_pkg_install_bundle_progress("v3.ast",resources,"aster.store",mutate,file)==ASTER_ECORRUPT);
+  assert(changed&&installed==2&&selected_revision()==2);
+  assert(allocated==freed&&opens==closes&&!lock_depth);
+  assert(!aster_pkg_install_bundle_file("retry.ast",resources,"aster.store"));
+  assert(selected_revision()==3);assert(!rmrf(root));
+ }
+ return 0;
+}
+''')
+
+    def test_nested_resources_and_partial_blocks_release_temporary_memory(self):
+        exercise = r'''
+static void copy_with_limit(size_t limit,unsigned chunk,unsigned large,unsigned small) {
  prepare_upgrade();char resources[160],nested[192],file[256];
+ dram_limit=limit;
  snprintf(resources,sizeof(resources),"%s/source-resources",root);
  snprintf(nested,sizeof(nested),"%s/resources/audio",resources);assert(!aster_storage_mkdir_p(nested));
  snprintf(file,sizeof(file),"%s/music.bin",nested);FILE *f=fopen(file,"wb");assert(f);
  const unsigned length=1048593;for(unsigned i=0;i<length;i++)assert(fputc(i%251,f)!=EOF);assert(!fclose(f));
- assert(!aster_pkg_install_bundle_file("v3.ast",resources,"aster.store"));assert(selected_revision()==3);
+ int err=aster_pkg_install_bundle_file("v3.ast",resources,"aster.store");
+ assert(large_attempts==large&&small_attempts==small);
+ if(!chunk){
+  assert(err==ASTER_ENOMEM&&selected_revision()==2);
+  assert(allocated==freed&&opens==closes&&!lock_depth);assert(!rmrf(root));return;
+ }
+ assert(!err&&selected_revision()==3);
+ assert(resource_writes==length/chunk+1&&last_write==17);
+ assert(resource_reads==resource_writes+1); /* EOF probe */
  char code[160];assert(!aster_storage_app_code_dir(code,sizeof(code),"test.app"));
  snprintf(file,sizeof(file),"%s/assets/resources/audio/music.bin",code);f=fopen(file,"rb");assert(f);
  for(unsigned i=0;i<length;i++)assert(fgetc(f)==(int)(i%251));assert(fgetc(f)==EOF);assert(!fclose(f));
@@ -342,7 +397,17 @@ int main(void) {
  revision=4;fail_path="music.bin";fail_op="write";
  assert(aster_pkg_install_bundle_file("v4.ast",resources,"aster.store")==ASTER_EIO);fail_op=NULL;
  assert(selected_revision()==3&&allocated==freed&&opens==closes&&!lock_depth);
- assert(!rmrf(root));return 0;
+ assert(!rmrf(root));
+}
+'''
+        run_c(self.program() + exercise + 'int main(void) {copy_with_limit(SIZE_MAX,2048,0,1);return 0;}')
+        p4 = '#define ASTER_SYSTEM_ESP_IDF 1\n#define CONFIG_IDF_TARGET_ESP32P4 1\n'
+        run_c(self.program(p4) + exercise + r'''
+int main(void) {
+ copy_with_limit(SIZE_MAX,8192,1,0);
+ copy_with_limit(2048,2048,1,1);
+ copy_with_limit(0,0,1,1);
+ return 0;
 }
 ''')
 

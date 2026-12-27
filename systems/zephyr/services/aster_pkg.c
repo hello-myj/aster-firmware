@@ -14,6 +14,9 @@
 #include <stdlib.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
+#ifdef ASTER_SYSTEM_ESP_IDF
+#include <sdkconfig.h>
+#endif
 #ifdef CONFIG_ASTER_PKG_FAULT_INJECTION
 #include <zephyr/sys/reboot.h>
 #if defined(CONFIG_SOC_SERIES_ESP32S3)
@@ -558,9 +561,20 @@ static int copy_bundle_file(const char *src, const char *dst, uint32_t size,
 		fs_close(&input);
 		return ASTER_EIO;
 	}
-	/* DMA-safe internal storage, allocated only while copying one file.
-     * Keeping it off-stack leaves headroom for cooperative LVGL rendering. */
-	uint8_t *bytes = aster_dram_alloc(2048);
+	/* Keep the per-file buffer off the UI stack. Batch SD I/O on P4 when
+	 * enough contiguous internal memory is available. */
+	unsigned chunk = 2048;
+	uint8_t *bytes = NULL;
+#if defined(ASTER_SYSTEM_ESP_IDF) && defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
+	const unsigned large_chunk = 8192;
+	if (size >= large_chunk) {
+		bytes = aster_dram_alloc(large_chunk);
+		if (bytes)
+			chunk = large_chunk;
+	}
+#endif
+	if (!bytes)
+		bytes = aster_dram_alloc(chunk);
 	if (!bytes) {
 		fs_close(&input);
 		fs_close(&output);
@@ -568,7 +582,7 @@ static int copy_bundle_file(const char *src, const char *dst, uint32_t size,
 	}
 	int result = 0;
 	while (size) {
-		unsigned n = size > 2048 ? 2048 : size;
+		unsigned n = size > chunk ? chunk : size;
 		int got = fs_read(&input, bytes, n);
 		if (got <= 0 || (unsigned)got > n) {
 			result = ASTER_EIO;
@@ -603,8 +617,8 @@ static int copy_bundle_file(const char *src, const char *dst, uint32_t size,
 	return result;
 }
 
-static int copy_bundle_tree(const char *src, const char *dst, unsigned depth, unsigned *count,
-                            uint64_t *bytes, struct install_progress *progress)
+static int copy_bundle_tree(const char *src, const char *dst, unsigned depth, unsigned *files_left,
+                            uint64_t *bytes_left, struct install_progress *progress)
 {
 	if (depth > 16)
 		return ASTER_EINVAL;
@@ -634,15 +648,16 @@ static int copy_bundle_tree(const char *src, const char *dst, unsigned depth, un
 			break;
 		}
 		if (ent->type == FS_DIR_ENTRY_DIR)
-			result = copy_bundle_tree(walk->a, walk->b, depth + 1, count, bytes,
+			result = copy_bundle_tree(walk->a, walk->b, depth + 1, files_left, bytes_left,
 			                          progress);
 		else {
-			(*count)++;
-			*bytes += ent->size;
-			if (*count > 4096 || *bytes > UINT64_C(1073741824)) {
-				result = ASTER_EMSGSIZE;
+			/* Reject growth before copying or reporting progress past the scan. */
+			if (!*files_left || ent->size > *bytes_left) {
+				result = ASTER_ECORRUPT;
 				break;
 			}
+			(*files_left)--;
+			*bytes_left -= ent->size;
 			result = copy_bundle_file(walk->a, walk->b, ent->size, progress);
 		}
 		if (result)
@@ -948,22 +963,22 @@ static int pkg_install_locked(const char *src_path, const char *resources, const
 
 	if (resources) {
 		char assets[192];
-		unsigned count = 0;
-		uint64_t bytes = 0;
 		if (snprintf(assets, sizeof(assets), "%s/assets", appdir) >= (int)sizeof(assets))
 			err = ASTER_EINVAL;
 		else {
-			unsigned measured = 0;
-			uint64_t total = 0;
-			err = bundle_measure(resources, 0, &total, &measured);
+			unsigned files_left = 0;
+			uint64_t bytes_left = 0;
+			err = bundle_measure(resources, 0, &bytes_left, &files_left);
 			if (progress) {
-				progress->total = total;
+				progress->total = bytes_left;
 				progress->done = 0;
 			}
 			report_install(progress, ASTER_INSTALL_COPY, resources);
 			if (!err)
-				err = copy_bundle_tree(resources, assets, 0, &count, &bytes,
+				err = copy_bundle_tree(resources, assets, 0, &files_left, &bytes_left,
 				                       progress);
+			if (!err && (files_left || bytes_left))
+				err = ASTER_ECORRUPT;
 		}
 		if (err) {
 			aster_psram_free(img);
